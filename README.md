@@ -48,6 +48,11 @@ Rust MSVC 1.89+ с инструментами сборки C++ и Windows SDK, .
 
 Готовые файлы в target/release. Отдельная установка не требуется. Функция gui включает mic. Для проверки подключения выполните target/release/rigcontrol.exe mic.
 
+## Участники
+
+- [osveyri-hash](https://github.com/osveyri-hash) — автор проекта RigControl.
+- [Codex](https://github.com/codex) — ИИ-помощник OpenAI. Помог интегрировать микрофон Maono, переработать интерфейс и подготовить выпуск 0.42.0.
+
 ## Лицензия
 
 Встроен pd200x-control by Tristan Teufel
