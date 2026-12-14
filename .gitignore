@@ -1,5 +1,6 @@
-bin/
-obj/
+target/
+/sensors/bin/
+/sensors/obj/
+/build-log.txt
 .vs/
 *.user
-*.suo
