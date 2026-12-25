@@ -10,7 +10,7 @@ use eframe::egui;
 use rigcontrol_core::armoury::{self, State as AuraState};
 use rigcontrol_core::battery::BatteryWatch;
 use rigcontrol_core::cooler;
-use rigcontrol_core::liquid::{self, Surface};
+use rigcontrol_core::liquid::{self, Surface, Tilt};
 #[path = "../chocola.rs"]
 mod chocola;
 use rigcontrol_core::device_art::{self, DeviceArt};
@@ -32,7 +32,7 @@ use rigcontrol_core::service_link;
 use rigcontrol_core::settings::{self, Settings};
 use rigcontrol_core::system_panel::SystemPanel;
 use rigcontrol_core::ui_kit as kit;
-use rigcontrol_core::{autostart, lcdscene, logfile, protocol};
+use rigcontrol_core::{autostart, lcdscene, logfile, protocol, telemetry, wallpaper};
 
 const ARGB_MODES: &[(i32, &str)] = &[
     (0, "Не управлять"),
@@ -124,6 +124,9 @@ fn rgb(s: &str) -> [u8; 3] {
     [r, g, b]
 }
 
+/// Форматы, которые программа умеет открывать.
+const PICTURES: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp"];
+
 /// Заголовок окна.
 const WINDOW_TITLE: &str = "RigControl  ·  Chocola";
 
@@ -135,19 +138,6 @@ fn restore(ctx: &egui::Context) {
     }
     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     ctx.request_repaint();
-}
-
-/// Логотип RigControl (пиксель-арт, как app.ico в C#-версии) размером size×size, RGBA.
-fn logo_rgba(size: u32) -> Option<Vec<u8>> {
-    let png = include_bytes!("../../assets/chocola.png");
-    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
-    let small = image::imageops::resize(
-        &img.to_rgba8(),
-        size,
-        size,
-        image::imageops::FilterType::Triangle,
-    );
-    Some(small.into_raw())
 }
 
 /// Предпросмотр «Картинка или гифка»: ключ (путь|обрезка), кадры с задержками, всего кадров, начало.
@@ -309,7 +299,7 @@ impl Window {
                 ) -> i32;
             }
             // SAFETY: HWND from eframe. All four DWM attributes use 32-bit values.
-            for (key, value) in [(20, 1), (34, 0x342938), (35, 0x100b0e), (36, 0xc699ff)] {
+            for (key, value) in [(20, 1), (34, 0x4e484a), (35, 0x070606), (36, 0xfaf8fa)] {
                 unsafe {
                     DwmSetWindowAttribute(self.0, key, &value, 4);
                 }
@@ -342,7 +332,7 @@ fn make_tray(
     menu.append(&open).ok()?;
     menu.append(&quit).ok()?;
     let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
-    let icon = Icon::from_rgba(logo_rgba(32)?, 32, 32).ok()?;
+    let icon = Icon::from_rgba(wallpaper::avatar(32)?, 32, 32).ok()?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
@@ -598,7 +588,10 @@ impl App {
         rest.sync_light = self.s.sync_light;
         rest.sync_style = self.s.sync_style;
         rest.last_image = self.s.last_image.clone();
-        rest.crop = self.s.crop;
+        // Кадрирование общее с помпой: в режиме «Картинка или гифка» ей нужен перезапуск.
+        if self.s.cooler_mode != 1 {
+            rest.crop = self.s.crop;
+        }
         rest.max_frames = self.s.max_frames;
         // Вентиляторы ведёт свой поток (FanControl::configure) — помпу и ARGB из-за них не перезапускаем.
         rest.fan_mode_all = self.s.fan_mode_all;
@@ -606,6 +599,11 @@ impl App {
         rest.fan_percent = self.s.fan_percent.clone();
         rest.fan_curves = self.s.fan_curves.clone();
         rest.motion = self.s.motion;
+        rest.wallpaper = self.s.wallpaper.clone();
+        // Это настройки окна: из-за них подсветка и экран помпы не должны моргать.
+        rest.close_to_tray = self.s.close_to_tray;
+        rest.auto_output = self.s.auto_output;
+        rest.effect_rates = self.s.effect_rates.clone();
         rest.armoury_stopped = self.s.armoury_stopped;
         let svc_changed = rest != self.s;
 
@@ -846,41 +844,35 @@ impl App {
         tiles
     }
 
-    /// Главная: плитки устройств (PageDevices).
-    fn ui_devices(&mut self, ui: &mut egui::Ui) -> Option<Tab> {
+    /// Главная: карточка «Мой ПК» и плитки устройств (PageDevices).
+    fn ui_devices(&mut self, ui: &mut egui::Ui, opened: f32) -> Option<Tab> {
         self.maono.poll(ui.ctx());
         let tiles = self.tiles();
         let online = tiles.iter().filter(|t| t.online).count();
+        let height = ui.available_height();
+        let hero = (height * 0.36).clamp(190., 270.);
+        my_pc(ui, hero, online, tiles.len());
+        ui.add_space(14.);
+        let gap = 14.;
+        let h = ((height - hero - 14. - gap - 10.) / 2.).clamp(156., 260.);
+        let w = (ui.available_width() - 2. * gap) / 3.;
         let mut go = None;
-        ui.horizontal(|ui| {
-            kit::h1(ui, "Устройства");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                kit::cap(ui, format!("Подключено   {online} / {}", tiles.len()));
-            });
-        });
-        ui.add_space(12.);
-        let h = ((ui.available_height() - 77.) / 3.).clamp(136., 190.);
-        ui.spacing_mut().item_spacing = egui::vec2(20., 14.);
-        ui.columns(2, |cols| {
-            for (ui, (section, tabs)) in cols
-                .iter_mut()
-                .zip([("Периферия", PERIPHERALS), ("Охлаждение и свет", COOLING)])
-            {
-                ui.label(
-                    egui::RichText::new(section)
-                        .font(kit::semibold(15.))
-                        .color(theme::MUTED),
-                );
-                for tab in tabs {
-                    if let Some(t) = tiles.iter().find(|t| t.tab == tab) {
-                        let tex = self.art.texture(ui.ctx(), t.key);
-                        if device_tile(ui, tex.as_ref(), t, h).clicked() {
-                            go = Some(tab);
-                        }
+        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+        for (row, tabs) in [PERIPHERALS, COOLING].into_iter().enumerate() {
+            ui.horizontal(|ui| {
+                for (col, tab) in tabs.into_iter().enumerate() {
+                    let Some(t) = tiles.iter().find(|t| t.tab == tab) else {
+                        continue;
+                    };
+                    let tex = self.art.texture(ui.ctx(), t.key);
+                    // Плитки разворачиваются по очереди.
+                    let k = ((opened - 0.06 * (row + col) as f32) / 0.42).clamp(0., 1.);
+                    if device_tile(ui, tex.as_ref(), t, egui::vec2(w, h), k).clicked() {
+                        go = Some(tab);
                     }
                 }
-            }
-        });
+            });
+        }
         go
     }
 
@@ -1067,7 +1059,8 @@ impl App {
                     self.demo = None;
                     self.msg = "Проверка остановлена.".into();
                 } else {
-                    self.demo = Some((0, std::time::Instant::now() - Duration::from_secs(10)));
+                    let now = std::time::Instant::now();
+                    self.demo = Some((0, now.checked_sub(Duration::from_secs(10)).unwrap_or(now)));
                 }
             }
             if ks.connected() && ui.small_button("Переподключить клавиатуру").clicked()
@@ -1389,7 +1382,7 @@ impl App {
             if let Some(p) = rfd::FileDialog::new()
                 .add_filter(
                     "Картинки и гифки",
-                    &["png", "jpg", "jpeg", "gif", "bmp", "webp"],
+                    PICTURES,
                 )
                 .pick_file()
             {
@@ -2118,7 +2111,7 @@ impl App {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter(
                         "Картинки и гифки",
-                        &["png", "jpg", "jpeg", "gif", "bmp", "webp"],
+                        PICTURES,
                     )
                     .pick_file()
                 {
@@ -2375,7 +2368,7 @@ impl App {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter(
                         "Картинки и гифки",
-                        &["png", "jpg", "jpeg", "gif", "bmp", "webp"],
+                        PICTURES,
                     )
                     .pick_file()
                 {
@@ -2481,9 +2474,27 @@ impl App {
         );
         ui.add_space(10.);
         kit::h2(ui, "Интерфейс");
-        if switch_row(ui,&mut self.s.motion,"Анимации жидкого стекла","Волны света, блики от курсора и плавное открытие вкладок. В трее эффекты приостанавливаются.") {
+        if switch_row(ui,&mut self.s.motion,"3D-анимации и жидкое стекло","Наклон карточек за мышью, объёмные сердечки, блики и движение фона. В трее всё это останавливается.") {
             self.save();
         }
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            if ui.button("Выбрать фон…").clicked() {
+                if let Some(p) = rfd::FileDialog::new()
+                    .add_filter("Картинки", PICTURES)
+                    .pick_file()
+                {
+                    self.s.wallpaper = Some(p.display().to_string());
+                }
+            }
+            if self.s.wallpaper.is_some() && ui.button("Вернуть Шоколу").clicked() {
+                self.s.wallpaper = None;
+            }
+            ui.label(muted_text(match &self.s.wallpaper {
+                Some(p) => file_name(p),
+                None => "Картинка станет чёрно-белой, розовый цвет останется.".into(),
+            }));
+        });
         ui.add_space(12.);
         ui.separator();
         kit::h2(ui, "Запуск и работа в фоне");
@@ -2618,10 +2629,11 @@ impl App {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let temp = st.cpu_temp.map(|t| format!("{t:.0} °C")).unwrap_or_else(|| "—".into());
-                    ui.vertical(|ui| {
+                    // Без своей ширины столбец занимал весь остаток строки и прижимался к названию платы.
+                    ui.allocate_ui(egui::vec2(84., 44.), |ui| ui.vertical(|ui| {
                         kit::cap(ui, "CPU");
                         ui.label(egui::RichText::new(temp).font(kit::semibold(24.0)).color(theme::TEXT));
-                    });
+                    }));
                 });
             });
         });
@@ -2826,21 +2838,11 @@ impl App {
         anim.angle = (anim.angle + anim.omega * dt) % TAU;
         let angle = anim.angle;
 
-        let r = rect.expand(2.5 * hover);
+        let r = rect;
         let p = ui.painter();
-        let stroke = if selected {
-            egui::Stroke::new(1.5_f32, theme::TEXT)
-        } else {
-            egui::Stroke::new(
-                1.0_f32,
-                if hover > 0.5 {
-                    kit::LINE_HOVER
-                } else {
-                    theme::LINE
-                },
-            )
-        };
-        p.rect(r, 12.0, theme::CARD, stroke);
+        let tilt = Tilt::toward_cursor(ui.ctx(), rect, hover, 0.15);
+        let lit = if selected { 1. } else { hover };
+        liquid::draw_tilted(p, r, 22., Surface::Tile, lit, &tilt);
         let c = egui::Rect::from_min_max(
             egui::pos2(r.left() + 20.0, r.top() + 16.0),
             egui::pos2(r.right() - 20.0, r.bottom() - 18.0),
@@ -2927,19 +2929,9 @@ impl App {
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         let hover = ui.ctx().animate_bool(resp.id, resp.hovered());
         let p = ui.painter();
-        let stroke = if selected {
-            egui::Stroke::new(1.5_f32, theme::TEXT)
-        } else {
-            egui::Stroke::new(
-                1.0_f32,
-                if hover > 0.5 {
-                    kit::LINE_HOVER
-                } else {
-                    theme::LINE
-                },
-            )
-        };
-        p.rect(rect, 12.0, theme::CARD, stroke);
+        let tilt = Tilt::toward_cursor(ui.ctx(), rect, hover, 0.15);
+        let lit = if selected { 1. } else { hover };
+        liquid::draw_tilted(p, rect, 22., Surface::Tile, lit, &tilt);
         let c = rect.shrink2(egui::vec2(16.0, 14.0));
         let art = egui::Rect::from_min_max(c.left_top(), egui::pos2(c.right(), c.bottom() - 44.0));
         let tint = egui::Color32::from_gray(if hover > 0.5 { 120 } else { 80 });
@@ -3117,7 +3109,7 @@ fn preset_text(m: i32) -> String {
 /// Кнопка-переключатель как вкладки страницы клавиатуры: выбранная — светлая, остальные — тёмные.
 fn pill(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
     let fg = if selected {
-        egui::Color32::from_rgb(0x10, 0x10, 0x10)
+        kit::INK
     } else {
         theme::TEXT
     };
@@ -3135,7 +3127,7 @@ fn pill(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
         1.0_f32,
         if selected { theme::TEXT } else { theme::LINE },
     ))
-    .rounding(8.0)
+    .rounding(15.0)
     .min_size(egui::vec2(0.0, 30.0));
     ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -3169,7 +3161,7 @@ fn argb_hint(v: i32) -> &'static str {
 /// Всплывающее окошко: тёмное матовое стекло с тенью (поверх содержимого текст должен читаться).
 fn popup_frame() -> egui::Frame {
     egui::Frame::none()
-        .fill(egui::Color32::from_rgba_unmultiplied(20, 20, 24, 242))
+        .fill(egui::Color32::from_rgba_unmultiplied(17, 17, 19, 244))
         .stroke(egui::Stroke::new(
             1.0_f32,
             egui::Color32::from_white_alpha(40),
@@ -3247,14 +3239,18 @@ fn hex_row(ui: &mut egui::Ui, id: &str, text: &mut String, color: &mut [u8; 3]) 
         if r.changed() {
             let t = text.trim().trim_start_matches('#');
             if t.len() == 3 || t.len() == 6 {
-                let c = rgb(text.trim());
-                if c != *color {
-                    *color = c;
-                    changed = true;
+                // Не цвет («#ZZZ») — не трогаем: раньше такой ввод включал белый.
+                if let Some(c) = lcdscene::parse_color(text.trim()) {
+                    let c = [c.0, c.1, c.2];
+                    if c != *color {
+                        *color = c;
+                        changed = true;
+                    }
                 }
             }
         }
-        if !r.has_focus() && rgb(text.trim()) != *color {
+        let shown = lcdscene::parse_color(text.trim()).map(|c| [c.0, c.1, c.2]);
+        if !r.has_focus() && shown != Some(*color) {
             *text = hex(*color);
         }
     });
@@ -3294,7 +3290,7 @@ fn switch_row(ui: &mut egui::Ui, value: &mut bool, title: &str, hint: &str) -> b
             u8::from(*value) as f32
         };
         let paint = ui.painter();
-        let col = kit::lerp_color(theme::SURFACE2, egui::Color32::from_rgb(201, 82, 150), k);
+        let col = kit::lerp_color(theme::SURFACE2, theme::ACCENT, k);
         paint.rect(
             r,
             14.,
@@ -3371,10 +3367,10 @@ impl App {
             go = Some(Tab::Devices);
         }
         if self.logo.is_none() {
-            self.logo = logo_rgba(104).map(|rgba| {
+            self.logo = wallpaper::avatar(128).map(|rgba| {
                 ui.ctx().load_texture(
                     "chocola",
-                    ColorImage::from_rgba_unmultiplied([104, 104], &rgba),
+                    ColorImage::from_rgba_unmultiplied([128, 128], &rgba),
                     TextureOptions::LINEAR,
                 )
             });
@@ -3395,9 +3391,7 @@ impl App {
             kit::semibold(19.),
             kit::TEXT,
         );
-        let dock = Rect::from_center_size(r.center(), vec2(400., 52.));
-        liquid::draw(p, dock, 26., Surface::Dock, 0.);
-        for (i, t) in [
+        const TABS: [Tab; 9] = [
             Tab::Devices,
             Tab::Keyboard,
             Tab::Mouse,
@@ -3407,19 +3401,36 @@ impl App {
             Tab::Argb,
             Tab::System,
             Tab::App,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = match i {
-                0 => dock.left() + 29.,
-                1..=6 => dock.left() + 35. + 56. * i as f32,
-                _ => r.right() - 22. - (8 - i) as f32 * 50.,
-            };
-            let c = pos2(x, r.center().y);
-            let area = Rect::from_center_size(c, vec2(44., 40.));
+        ];
+        const STEP: f32 = 54.;
+        let dock = Rect::from_center_size(r.center(), vec2(STEP * 9. + 14., 54.));
+        liquid::draw(p, dock, 27., Surface::Dock, 0.);
+        let place = |i: f32| pos2(dock.left() + 7. + STEP * (i + 0.5), r.center().y);
+
+        // Капля под выбранным значком перетекает на новое место: передний край бежит быстрее заднего.
+        let now = TABS.iter().position(|t| *t == self.tab).unwrap_or(0) as f32;
+        let (head, tail) = if liquid::motion(ui.ctx()) {
+            let ctx = ui.ctx();
+            (
+                ctx.animate_value_with_time(Id::new("drop-head"), now, 0.16),
+                ctx.animate_value_with_time(Id::new("drop-tail"), now, 0.34),
+            )
+        } else {
+            (now, now)
+        };
+        let stretch = (head - tail).abs().min(1.);
+        let drop = Rect::from_min_max(place(head.min(tail)), place(head.max(tail)))
+            .expand2(vec2(23., 21. - 4. * stretch));
+        liquid::draw(p, drop, 21., Surface::Selection, 0.3);
+
+        for (i, t) in TABS.into_iter().enumerate() {
+            let c = place(i as f32);
             let hit = ui
-                .interact(area, Id::new(("shortcut", i)), Sense::click())
+                .interact(
+                    Rect::from_center_size(c, vec2(STEP, 46.)),
+                    Id::new(("shortcut", i)),
+                    Sense::click(),
+                )
                 .on_hover_cursor(CursorIcon::PointingHand);
             let selected = self.tab == t;
             let k = if liquid::motion(ui.ctx()) {
@@ -3427,19 +3438,14 @@ impl App {
             } else {
                 u8::from(hit.hovered()) as f32
             };
-            if selected {
-                liquid::draw(p, area, 20., Surface::Selection, 0.22);
-            } else if k > 0. {
-                p.rect_filled(area, 20., Color32::from_white_alpha((k * 18.) as u8));
-            }
             shortcut(
                 p,
-                c,
+                c - vec2(0., 2. * k),
                 t,
-                if selected {
-                    kit::ACCENT
+                if drop.contains(c) {
+                    kit::INK
                 } else {
-                    kit::lerp_color(kit::MUTED, kit::TEXT, k)
+                    kit::lerp_color(kit::MUTED, kit::ACCENT, k)
                 },
             );
             if hit.clicked() && !selected {
@@ -3447,10 +3453,12 @@ impl App {
             }
             hit.on_hover_text(t.title());
         }
-        p.vline(
-            dock.left() + 60.,
-            r.center().y - 9.0..=r.center().y + 9.,
-            Stroke::new(1_f32, Color32::from_white_alpha(38)),
+        p.text(
+            r.right_center(),
+            Align2::RIGHT_CENTER,
+            chrono::Local::now().format("%H:%M").to_string(),
+            kit::semibold(19.),
+            kit::TEXT,
         );
         go
     }
@@ -3599,63 +3607,173 @@ fn shortcut(p: &egui::Painter, c: egui::Pos2, tab: Tab, color: egui::Color32) {
     }
 }
 
+/// Карточка «Мой ПК»: датчики слева, картинка в 3D-рамке справа.
+fn my_pc(ui: &mut egui::Ui, h: f32, online: usize, total: usize) {
+    use egui::*;
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let p = ui.painter().clone();
+    liquid::draw(&p, r, 26., Surface::Tile, 0.);
+    let t = liquid::phase(ui.ctx());
+
+    if let Some(photo) = liquid::photo(ui.ctx()) {
+        let size = photo.size_vec2();
+        let ph = h - 34.;
+        let pw = (ph * size.x / size.y).min(r.width() * 0.36);
+        let plate = Rect::from_min_size(pos2(r.right() - pw - 26., r.top() + 17.), vec2(pw, ph));
+        // Окно картинки той же формы, что рамка: лишнее обрезается, лицо не сплющивается.
+        let (fx, fy) = (pw / size.x, ph / size.y);
+        let k = fx.max(fy);
+        let (u, v) = (fx / k, fy / k);
+        let uv = Rect::from_min_size(pos2((1. - u) * 0.3, 0.), vec2(u, v));
+        let mut tilt = Tilt::toward_cursor(ui.ctx(), plate, 1., 0.22);
+        if !resp.hovered() || !plate.contains(resp.hover_pos().unwrap_or_default()) {
+            tilt.pitch = (t * 0.6).sin() * 0.05;
+            tilt.yaw = -0.16 + (t * 0.45).sin() * 0.09;
+        }
+        liquid::photo_plate(&p, photo.id(), plate, uv, 20., &tilt, 0.);
+        for (x, y, size, z, pink) in [
+            (0.02, 0.86, 21., 70., true),
+            (0.10, 0.12, 11., 44., false),
+            (0.95, 0.10, 13., 56., true),
+        ] {
+            let at = tilt.project(plate.min + vec2(x, y) * plate.size(), z);
+            let bob = vec2(0., (t * 1.1 + x * 9.).sin() * 4.);
+            let color = if pink { kit::ACCENT } else { Color32::from_gray(225) };
+            liquid::heart(&p, at + bob, size, t * 0.8 + y * 5., 0.2, color);
+        }
+    }
+
+    let snap = telemetry::live().unwrap_or_default();
+    let x = r.left() + 30.;
+    p.text(
+        pos2(x, r.top() + 24.),
+        Align2::LEFT_TOP,
+        "Мой ПК",
+        kit::semibold(24.),
+        kit::TEXT,
+    );
+    // Названия приходят от датчиков, поэтому после апгрейда поменяются сами.
+    let mut parts: Vec<String> = [snap.cpu_name, snap.gpu_name].into_iter().flatten().collect();
+    if snap.ram_total_gb > 0. {
+        parts.push(format!("{:.0} ГБ памяти", snap.ram_total_gb));
+    }
+    parts.push(format!("Подключено {online} из {total}"));
+    p.text(
+        pos2(x, r.top() + 58.),
+        Align2::LEFT_TOP,
+        kit::ellipsize(&parts.join("  ·  "), (r.width() * 0.085) as usize),
+        FontId::proportional(13.),
+        kit::MUTED,
+    );
+    let degrees = |v: Option<f64>| v.map_or("—".into(), |v| format!("{v:.0}°"));
+    let share = |v: Option<f64>, max: f64| v.map(|v| (v / max) as f32);
+    let gauges = [
+        (share(snap.cpu_temp, 95.), degrees(snap.cpu_temp), "CPU"),
+        (share(snap.gpu_temp, 105.), degrees(snap.gpu_temp), "GPU"),
+        (
+            Some(snap.cpu_load as f32 / 100.),
+            format!("{:.0}%", snap.cpu_load),
+            "Нагрузка",
+        ),
+        (
+            Some(snap.ram_load as f32 / 100.),
+            format!("{:.0}%", snap.ram_load),
+            "Память",
+        ),
+    ];
+    let radius = ((h - 118.) / 2.).clamp(34., 52.);
+    for (i, (value, text, name)) in gauges.into_iter().enumerate() {
+        let c = pos2(
+            x + radius + 2. + i as f32 * (2. * radius + 30.),
+            r.bottom() - radius - 16.,
+        );
+        let value = value.map(|v| {
+            ui.ctx()
+                .animate_value_with_time(Id::new(("gauge", i)), v, 0.6)
+        });
+        liquid::gauge(&p, c, radius, value, &text, name);
+    }
+}
+
+/// Плитка устройства: стеклянная пластина наклоняется за курсором, картинка парит над ней.
+/// `opened` 0..1 — разворот при входе на главную.
 fn device_tile(
     ui: &mut egui::Ui,
     tex: Option<&egui::TextureHandle>,
     t: &Tile,
-    h: f32,
+    size: egui::Vec2,
+    opened: f32,
 ) -> egui::Response {
     use egui::*;
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
     let animated = liquid::motion(ui.ctx());
     let a = if animated {
-        ui.ctx().animate_bool(resp.id, resp.hovered())
+        ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.22)
     } else {
         u8::from(resp.hovered()) as f32
     };
-    let lift = if animated { a } else { 0. };
-    let r = r.translate(vec2(0., -2. * lift));
-    let p = ui.painter();
-    liquid::draw(p, r, 20., Surface::Tile, a);
-    let w = (r.width() * 0.32).min(187.);
-    let art = Rect::from_center_size(r.left_center() + vec2(18. + w / 2., 0.), vec2(w, h - 42.));
+    let ease = 1. - (1. - opened).powi(3);
+    let mut tilt = Tilt::toward_cursor(ui.ctx(), r, if animated { a } else { 0. }, 0.20);
+    tilt.yaw -= (1. - ease) * 1.2;
+    tilt.scale = 0.86 + 0.14 * ease + if animated { 0.012 * a } else { 0. };
+    let mut p = ui.painter().clone();
+    p.multiply_opacity(ease);
+    liquid::draw_tilted(&p, r, 24., Surface::Tile, a, &tilt);
+
+    // Картинка справа, на высоте над стеклом; без мыши слегка покачивается.
+    let art = Rect::from_min_max(
+        pos2(r.left() + r.width() * 0.50, r.top() + 14.),
+        pos2(r.right() - 14., r.bottom() - 14.),
+    );
+    let sway = liquid::phase(ui.ctx()) * 0.9 + r.left() * 0.01 + r.top() * 0.02;
+    let z = 34. + 34. * a;
+    let bob = if animated { sway.sin() * 2.5 } else { 0. };
     if let Some(tex) = tex {
         let k = (art.width() / tex.size_vec2().x).min(art.height() / tex.size_vec2().y);
         let scale = if matches!(t.tab, Tab::Fans | Tab::Pump | Tab::Mouse) {
-            0.86
+            0.84
         } else {
-            1.
+            0.98
         };
-        p.image(
-            tex.id(),
-            Rect::from_center_size(
-                art.center(),
-                tex.size_vec2() * k * scale * (1. + lift * 0.045),
-            ),
-            Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-            Color32::WHITE,
+        let place = Rect::from_center_size(
+            art.center() + vec2(0., bob),
+            tex.size_vec2() * k * scale,
         );
-    } else if t.tab == Tab::Microphone {
-        chocola::mic(p, art.shrink(8.));
+        let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
+        // Тень на стекле расходится с картинкой, когда та поднимается.
+        let shadow = place.translate(vec2(5. + 5. * a, 8. + 8. * a));
+        let dark = Color32::from_black_alpha(90);
+        liquid::image(&p, tex.id(), shadow, uv, dark, &tilt, 2.);
+        liquid::image(&p, tex.id(), place, uv, Color32::WHITE, &tilt, z);
     } else {
-        shortcut(p, art.center(), t.tab, kit::ACCENT);
+        shortcut(&p, tilt.project(art.center(), z), t.tab, kit::ACCENT);
     }
-    let pos = r.left_center() + vec2(w + 42., 0.);
-    let max = ((r.right() - pos.x - 37.) / 7.1) as usize;
-    let label = |y: f32, text: &str, font: FontId, color: Color32| {
-        p.text(pos + vec2(0., y), Align2::LEFT_CENTER, text, font, color);
+
+    let left = r.left() + 22.;
+    let max = ((art.left() - left) / 6.9) as usize;
+    let label = |y: f32, text: String, font: FontId, color: Color32| {
+        let at = tilt.project(pos2(left, r.top() + y), 16.);
+        p.text(at, Align2::LEFT_CENTER, text, font, color);
     };
-    label(-42., t.title, kit::semibold(12.), kit::ACCENT);
+    label(30., t.title.into(), kit::semibold(12.5), kit::ACCENT);
+    // Длинное имя платы — мельче, чтобы модель читалась целиком.
+    let long = t.name.chars().count() > max * 6 / 10;
     label(
-        -14.,
-        &t.name,
-        kit::semibold(if r.width() < 480. { 17. } else { 19. }),
+        56.,
+        kit::ellipsize(&t.name, max.max(8)),
+        kit::semibold(if long { 13.5 } else { 19. }),
         kit::TEXT,
     );
-    label(
-        13.,
-        &kit::ellipsize(&t.detail, max),
-        FontId::proportional(13.),
+    // Подробность длиннее половины плитки — в две строки.
+    let detail = p.layout(
+        t.detail.clone(),
+        FontId::proportional(12.5),
+        kit::MUTED,
+        art.left() - left,
+    );
+    p.galley(
+        tilt.project(pos2(left, r.top() + 76.), 16.),
+        detail,
         kit::MUTED,
     );
     let (text, ok) = match &t.status {
@@ -3667,27 +3785,23 @@ fn device_tile(
         } => {
             let mut s = link.unwrap_or("На связи").replace("2.4G", "2,4 ГГц");
             if let Some(pct) = battery {
-                s += &format!("   ·   {pct}%");
+                s += &format!(" · {pct}%");
             }
             if *charging {
-                s += "   ·   Зарядка";
+                s += " · Зарядка";
             }
             (s, true)
         }
     };
-    kit::status_dot(p, pos + vec2(4., 43.), 3.5, ok);
+    let row = tilt.project(pos2(left + 5., r.bottom() - 26.), 16.);
+    kit::status_dot(&p, row, 4., ok);
     p.text(
-        pos + vec2(17., 43.),
+        row + vec2(15., 0.),
         Align2::LEFT_CENTER,
-        kit::ellipsize(&text, max.saturating_sub(3)),
+        kit::ellipsize(&text, max.saturating_sub(1)),
         FontId::proportional(13.),
-        kit::TEXT,
+        if ok { kit::TEXT } else { kit::MUTED },
     );
-    let v = r.right_center() - vec2(24. - lift * 3., 0.);
-    p.add(Shape::line(
-        vec![v - vec2(3., 5.), v + vec2(2., 0.), v - vec2(3., -5.)],
-        Stroke::new(1.6_f32, kit::lerp_color(kit::MUTED, kit::ACCENT, a)),
-    ));
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -3775,7 +3889,9 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs(1));
             return;
         }
-        liquid::begin(ctx, self.s.motion);
+        if let Some(e) = liquid::begin(ctx, self.s.motion, self.s.wallpaper.as_deref()) {
+            self.msg = format!("Фон не открылся, показан стандартный. {e}");
+        }
         let now = ctx.input(|i| i.time);
         if self.entered < 0. {
             self.entered = now;
@@ -3786,13 +3902,20 @@ impl eframe::App for App {
             1.
         };
         let ease = 1. - (1. - progress).powi(3);
-        if progress < 1. {
+        // Плитки главной разворачиваются дольше, чем появляется страница.
+        let opened = if self.s.motion {
+            (now - self.entered) as f32
+        } else {
+            f32::MAX
+        };
+        if progress < 1. || opened < 1. {
             ctx.request_repaint();
         }
 
         let mut go = None;
         egui::TopBottomPanel::top("shortcuts")
             .exact_height(84.)
+            .show_separator_line(false)
             .frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(34., 11.)))
             .show(ctx, |ui| go = self.topbar(ui));
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
@@ -3827,7 +3950,7 @@ impl eframe::App for App {
                             ui.add_space(8.0);
                             match self.tab {
                                 Tab::Devices => {
-                                    if let Some(t) = self.ui_devices(ui) {
+                                    if let Some(t) = self.ui_devices(ui, opened) {
                                         go = Some(t);
                                     }
                                 }
@@ -3888,25 +4011,13 @@ impl eframe::App for App {
     }
 }
 
-/// Палитра и стиль из C#-версии (Palette.xaml / Styles.xaml): чёрный фон, серые карточки,
-/// светлый акцент, скругления 8–10 px.
-#[allow(dead_code)]
+/// Стиль стандартных элементов egui. Цвета — в [`rigcontrol_core::ui_kit`].
 mod theme {
     use eframe::egui::{self, Color32, Rounding, Stroke};
 
-    pub const WINDOW: Color32 = Color32::from_rgb(7, 6, 9);
-    pub const SIDEBAR: Color32 = Color32::from_rgb(14, 11, 16);
-    pub const SURFACE: Color32 = Color32::from_rgb(16, 13, 19);
-    pub const CARD: Color32 = Color32::from_rgb(22, 18, 24);
-    pub const SURFACE2: Color32 = Color32::from_rgb(52, 45, 68);
-    pub const HOVER: Color32 = Color32::from_rgb(85, 60, 94);
-    pub const PRESSED: Color32 = Color32::from_rgb(80, 48, 64);
-    pub const LINE: Color32 = Color32::from_rgb(86, 74, 100);
-    pub const NAV_SELECTED: Color32 = Color32::from_rgb(96, 49, 73);
-    pub const TEXT: Color32 = Color32::from_rgb(255, 243, 249);
-    pub const MUTED: Color32 = Color32::from_rgb(207, 201, 222);
-    pub const ACCENT: Color32 = Color32::from_rgb(255, 180, 218);
-    pub const BAD: Color32 = Color32::from_rgb(255, 124, 148);
+    pub use rigcontrol_core::ui_kit::{
+        ACCENT, BAD, CARD, HOVER, INK, LINE, MUTED, PRESSED, SURFACE, SURFACE2, TEXT, WINDOW,
+    };
 
     pub fn apply(ctx: &egui::Context) {
         let mut v = egui::Visuals::dark();
@@ -3916,12 +4027,12 @@ mod theme {
         v.faint_bg_color = CARD;
         v.code_bg_color = SURFACE2;
         v.window_stroke = Stroke::new(1.0_f32, LINE);
-        v.window_rounding = Rounding::same(10.0);
-        v.menu_rounding = Rounding::same(8.0);
+        v.window_rounding = Rounding::same(18.0);
+        v.menu_rounding = Rounding::same(16.0);
         v.error_fg_color = BAD;
         v.hyperlink_color = ACCENT;
-        v.selection.bg_fill = NAV_SELECTED;
-        v.selection.stroke = Stroke::new(1.5_f32, ACCENT);
+        v.selection.bg_fill = ACCENT;
+        v.selection.stroke = Stroke::new(1.5_f32, INK);
         v.slider_trailing_fill = true;
 
         let r = Rounding::same(14.0);
@@ -4004,7 +4115,7 @@ fn main() -> Result<(), eframe::Error> {
         .with_inner_size([1180.0, 800.0])
         .with_min_inner_size([1020.0, 680.0]);
     // Значок окна и панели задач — тот же логотип, что app.ico в C#-версии.
-    if let Some(rgba) = logo_rgba(64) {
+    if let Some(rgba) = wallpaper::avatar(64) {
         viewport = viewport.with_icon(egui::IconData {
             rgba,
             width: 64,

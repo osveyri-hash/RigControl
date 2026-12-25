@@ -78,13 +78,13 @@ pub mod system_panel;
 pub mod telemetry;
 pub mod timing;
 #[cfg(feature = "gui")]
-pub mod glass;
-#[cfg(feature = "gui")]
 pub mod liquid;
 #[cfg(feature = "gui")]
 pub mod ui_kit;
 #[cfg(feature = "gui")]
+pub mod wallpaper;
+#[cfg(feature = "gui")]
 pub mod microphone;
 
 /// Цвет (R, G, B), как кортеж `(byte R, byte G, byte B)` в C#.
-pub type Rgb = (u8, u8, u8);
+pub type Rgb = (u8, u8, u8);

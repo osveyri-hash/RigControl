@@ -504,7 +504,7 @@ impl PumpEditor {
             painter.rect_stroke(
                 r,
                 2.0,
-                Stroke::new(1.0_f32, Color32::from_rgb(0x4D, 0xA3, 0xFF)),
+                Stroke::new(1.0_f32, Color32::from_rgb(0xFF, 0x9E, 0xC4)),
             );
         }
         if let Some(((x0, y0), (x1, y1))) = self.rubber {
@@ -515,12 +515,12 @@ impl PumpEditor {
             painter.rect_filled(
                 r,
                 0.0,
-                Color32::from_rgba_unmultiplied(0x4D, 0xA3, 0xFF, 40),
+                Color32::from_rgba_unmultiplied(0xFF, 0x9E, 0xC4, 40),
             );
             painter.rect_stroke(
                 r,
                 0.0,
-                Stroke::new(1.0_f32, Color32::from_rgb(0x4D, 0xA3, 0xFF)),
+                Stroke::new(1.0_f32, Color32::from_rgb(0xFF, 0x9E, 0xC4)),
             );
         }
         if let Some(i) = self.sel.filter(|i| *i < self.items.len()) {
@@ -533,7 +533,7 @@ impl PumpEditor {
             painter.rect_stroke(
                 r,
                 2.0,
-                Stroke::new(1.5_f32, Color32::from_rgb(0x4D, 0xA3, 0xFF)),
+                Stroke::new(1.5_f32, Color32::from_rgb(0xFF, 0x9E, 0xC4)),
             );
         }
         ui.small("Клик — выделить · тянуть — двигать · колесо — размер · стрелки (Shift ×10) · Delete — удалить · тянуть по пустому — рамка · Ctrl+Z / Ctrl+Y — отмена / возврат · Ctrl+A — всё. Цифры на предпросмотре — живые, как на помпе.");

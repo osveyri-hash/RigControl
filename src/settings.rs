@@ -67,6 +67,8 @@ pub struct Settings {
     pub armoury_stopped: bool,
     pub auto_stop_aura: bool,
     pub motion: bool,
+    /// Своя картинка фона окна; None — стандартная.
+    pub wallpaper: Option<String>,
     pub effect_rates: Option<BTreeMap<String, f64>>,
 
     // Вентиляторы
@@ -133,6 +135,7 @@ impl Default for Settings {
             armoury_stopped: false,
             auto_stop_aura: true,
             motion: true,
+            wallpaper: None,
             effect_rates: None,
             fan_modes: None,
             fan_percent: None,

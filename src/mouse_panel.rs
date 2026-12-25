@@ -947,7 +947,7 @@ impl MousePanel {
             } else {
                 kit::CARD
             };
-            let stroke = if sel { kit::GLASS_BORDER } else { kit::LINE };
+            let stroke = if sel { kit::ACCENT } else { kit::LINE };
             painter.rect(pill, 22.0, fill, Stroke::new(1.0_f32, stroke));
             painter.text(
                 pill.center_top() + egui::vec2(0.0, 13.0),
