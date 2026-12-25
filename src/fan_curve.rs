@@ -43,13 +43,13 @@ pub const PRESETS: [&[(f64, f64)]; 4] = [
 ];
 
 #[cfg(feature = "gui")]
-const LINE: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+const LINE: Color32 = Color32::from_rgb(0x3A, 0x39, 0x3D);
 #[cfg(feature = "gui")]
 const MUTED: Color32 = Color32::from_rgb(0x9A, 0x9A, 0x9A);
 #[cfg(feature = "gui")]
 const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF2);
 #[cfg(feature = "gui")]
-const MINT: Color32 = Color32::from_rgb(0x5E, 0xE6, 0xB0);
+const PINK: Color32 = Color32::from_rgb(0xFF, 0x9E, 0xC4);
 
 /// FanCurveEditor.Evaluate: скорость по кривой при температуре temp.
 pub fn evaluate(points: &[(f64, f64)], temp: f64) -> f64 {
@@ -245,7 +245,7 @@ pub fn editor(
         let t = temp.clamp(MIN_T, MAX_T);
         painter.extend(Shape::dashed_line(
             &[to_screen(t, MIN_P), to_screen(t, MAX_P)],
-            Stroke::new(1.0_f32, MINT),
+            Stroke::new(1.0_f32, PINK),
             3.0,
             3.0,
         ));
@@ -254,13 +254,13 @@ pub fn editor(
         } else {
             evaluate(points.as_slice(), temp)
         });
-        painter.circle_filled(to_screen(t, p), 4.0, MINT);
+        painter.circle_filled(to_screen(t, p), 4.0, PINK);
         painter.text(
             to_screen(t, MAX_P) + Vec2::new(4.0, 0.0),
             Align2::LEFT_TOP,
             format!("{temp:.0} °C → {p:.0} %"),
             font.clone(),
-            MINT,
+            PINK,
         );
     }
     for (i, &(t, p)) in points.iter().enumerate() {

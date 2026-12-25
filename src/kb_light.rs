@@ -63,7 +63,7 @@ enum Cmd {
     Pause(Sender<()>),
     /// Заливка кончилась. true — удачно: подсветка запускается заново (StartLightSync);
     /// false — как в C#, ждёт следующей правки подсветки.
-    Resume(bool),
+    Resume,
 }
 
 pub struct KbLight {
@@ -131,8 +131,8 @@ impl KbLight {
     /// Что вызвать по окончании заливки (из её потока): true — удачно.
     pub fn upload_finished(&self) -> impl FnOnce(bool) + Send + 'static {
         let tx = self.tx.clone();
-        move |ok| {
-            let _ = tx.send(Cmd::Resume(ok));
+        move |_ok| {
+            let _ = tx.send(Cmd::Resume);
         }
     }
 
@@ -562,9 +562,10 @@ impl Worker {
                     self.run = None;
                     let _ = ack.send(());
                 }
-                Some(Cmd::Resume(ok)) => {
+                // Заливка могла и не удаться — подсветку, остановленную на её время, возвращаем в любом случае.
+                Some(Cmd::Resume) => {
                     self.paused = false;
-                    if ok && !self.off {
+                    if !self.off {
                         self.apply_or_open();
                     }
                 }

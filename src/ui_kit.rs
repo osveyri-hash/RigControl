@@ -11,26 +11,24 @@ use eframe::egui::{
     RichText, Rounding, Shape, Stroke, Vec2,
 };
 
-use crate::glass::{GlassConfig, GlassLevel, glass_button, glass_card, glass_panel, glass_sidebar};
-
-pub const WINDOW: Color32 = Color32::from_rgb(7, 6, 9);
-pub const SIDEBAR: Color32 = Color32::from_rgb(14, 11, 16);
-pub const SURFACE: Color32 = Color32::from_rgb(16, 13, 19);
-pub const CARD: Color32 = Color32::from_rgb(22, 18, 24);
-pub const SURFACE2: Color32 = Color32::from_rgb(39, 30, 41);
-pub const HOVER: Color32 = Color32::from_rgb(57, 35, 50);
-pub const LINE: Color32 = Color32::from_rgb(56, 41, 52);
-pub const LINE_HOVER: Color32 = Color32::from_rgb(219, 125, 169);
-pub const TEXT: Color32 = Color32::from_rgb(255, 243, 249);
-pub const MUTED: Color32 = Color32::from_rgb(207, 201, 222);
-pub const ACCENT_DIM: Color32 = Color32::from_rgb(54, 32, 48);
-pub const GOOD: Color32 = Color32::from_rgb(137, 235, 206);
-pub const BAD: Color32 = Color32::from_rgb(255, 124, 148);
-pub const ACCENT: Color32 = Color32::from_rgb(255, 180, 218);
-pub const ACCENT_SOFT: Color32 = Color32::from_rgb(72, 35, 54);
-/// «Жидкое стекло» — базовые константы (для совместимости со старым кодом).
-pub const GLASS: Color32 = Color32::from_rgb(67, 33, 53);
-pub const GLASS_BORDER: Color32 = Color32::from_rgb(145, 71, 107);
+// Чёрно-белая палитра с одним цветом — розовым.
+pub const WINDOW: Color32 = Color32::from_rgb(6, 6, 7);
+pub const SURFACE: Color32 = Color32::from_rgb(14, 14, 16);
+pub const CARD: Color32 = Color32::from_rgb(21, 21, 24);
+pub const SURFACE2: Color32 = Color32::from_rgb(43, 42, 46);
+pub const HOVER: Color32 = Color32::from_rgb(66, 60, 66);
+pub const PRESSED: Color32 = Color32::from_rgb(92, 66, 78);
+pub const LINE: Color32 = Color32::from_rgb(98, 95, 102);
+pub const LINE_HOVER: Color32 = Color32::from_rgb(214, 150, 176);
+pub const TEXT: Color32 = Color32::from_rgb(250, 248, 250);
+pub const MUTED: Color32 = Color32::from_rgb(200, 197, 203);
+pub const ACCENT: Color32 = Color32::from_rgb(255, 158, 196);
+/// «На связи», заряд, уровень звука.
+pub const GOOD: Color32 = ACCENT;
+/// Ошибки и предупреждения: заметно краснее акцента.
+pub const BAD: Color32 = Color32::from_rgb(255, 92, 110);
+/// Текст на розовом и белом.
+pub const INK: Color32 = Color32::from_rgb(18, 16, 18);
 
 /// Глифы Segoe MDL2 Assets, которые использует C#-версия.
 pub mod glyph {
@@ -160,7 +158,7 @@ pub fn h1(ui: &mut egui::Ui, text: &str) {
 
 /// Заголовок раздела (H2): 17, полужирный.
 pub fn h2(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).font(semibold(17.0)).color(ACCENT));
+    ui.label(RichText::new(text).font(semibold(17.0)).color(TEXT));
 }
 
 /// Подпись (Cap): 12.5, приглушённая, с переносом.
@@ -176,15 +174,19 @@ pub fn nav_caption(ui: &mut egui::Ui, text: &str) {
 /// Стеклянный фон рассчитывается по фактическому размеру карточки.
 pub fn card() -> crate::liquid::Card {
     crate::liquid::Card(egui::Frame::none()
-        .rounding(Rounding::same(19.0))
+        .rounding(Rounding::same(22.0))
         .inner_margin(egui::Margin::symmetric(20.0, 16.0)))
 }
 
-/// Точка состояния: зелёная — на связи, красная — нет.
+/// Точка состояния: розовая со свечением — на связи, пустое серое кольцо — нет.
 pub fn status_dot(painter: &egui::Painter, center: egui::Pos2, radius: f32, ok: bool) {
-    let c = if ok { GOOD } else { BAD };
-    painter.circle_filled(center, radius + 3., c.gamma_multiply(0.13));
-    painter.circle_filled(center, radius, c);
+    if !ok {
+        painter.circle_stroke(center, radius, Stroke::new(1.5_f32, MUTED));
+        return;
+    }
+    painter.circle_filled(center, radius + 5., GOOD.gamma_multiply(0.10));
+    painter.circle_filled(center, radius + 3., GOOD.gamma_multiply(0.18));
+    painter.circle_filled(center, radius, GOOD);
 }
 
 /// Вертикальная батарея плитки (12×20): рамка и заливка снизу по заряду.
@@ -308,163 +310,6 @@ pub fn ellipsize(text: &str, max: usize) -> String {
     let mut s: String = text.chars().take(max.saturating_sub(1)).collect();
     s.push('…');
     s
-}
-
-// ── Glassmorphism UI Components ──────────────────────────────────────────────
-
-/// Glass card frame - modern frosted glass replacement for `card()`
-pub fn glass_card_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(16.0))
-        .inner_margin(egui::Margin::symmetric(20.0, 16.0))
-}
-
-/// Glass card with custom inner margin
-pub fn glass_card_frame_margin(margin: egui::Margin) -> egui::Frame {
-    egui::Frame::none()
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(16.0))
-        .inner_margin(margin)
-}
-
-/// Glass panel frame for larger areas
-pub fn glass_panel_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(16.0))
-        .inner_margin(egui::Margin::symmetric(24.0, 20.0))
-}
-
-/// Glass sidebar frame
-pub fn glass_sidebar_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::ZERO)
-        .inner_margin(egui::Margin::symmetric(16.0, 12.0))
-}
-
-/// Glass button frame
-pub fn glass_button_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(8.0))
-        .inner_margin(egui::Margin::symmetric(14.0, 8.0))
-}
-
-/// Draw glass card background (call inside the frame's `show` with a custom painter)
-pub fn paint_glass_card(ui: &mut egui::Ui, time: f64, hover: f32) {
-    let rect = ui.max_rect();
-    let painter = ui.painter();
-    glass_card(painter, rect, time, hover);
-}
-
-/// Draw glass panel background
-pub fn paint_glass_panel(ui: &mut egui::Ui, time: f64) {
-    let rect = ui.max_rect();
-    let painter = ui.painter();
-    let config = GlassConfig {
-        level: GlassLevel::Standard,
-        corner_radius: 16.0,
-        animate: true,
-        shimmer: false,
-    };
-    glass_panel(painter, rect, config, time, 0.0);
-}
-
-/// Draw glass sidebar background
-pub fn paint_glass_sidebar(ui: &mut egui::Ui, time: f64) {
-    let rect = ui.max_rect();
-    let painter = ui.painter();
-    glass_sidebar(painter, rect, time);
-}
-
-/// Draw glass button background
-pub fn paint_glass_button(ui: &mut egui::Ui, time: f64, state: crate::glass::ButtonState) {
-    let rect = ui.max_rect();
-    let painter = ui.painter();
-    let rounding = Rounding::same(8.0);
-    glass_button(painter, rect, rounding, time, state);
-}
-
-/// Draw liquid background for entire window
-pub fn paint_liquid_background(ui: &mut egui::Ui, time: f64) {
-    let rect = ui.max_rect();
-    let painter = ui.painter();
-    crate::glass::liquid_background(painter, rect, time);
-}
-
-/// Glass nav item frame
-pub fn glass_nav_item(_selected: bool) -> egui::Frame {
-    egui::Frame::none()
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(8.0))
-        .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-}
-
-/// Paint glass nav item background
-pub fn paint_glass_nav_item(ui: &mut egui::Ui, time: f64, selected: bool, hovered: bool) {
-    let rect = ui.max_rect();
-    let painter = ui.painter();
-    let level = if selected {
-        GlassLevel::Intense
-    } else if hovered {
-        GlassLevel::Standard
-    } else {
-        GlassLevel::Subtle
-    };
-    let config = GlassConfig {
-        level,
-        corner_radius: 8.0,
-        animate: true,
-        shimmer: selected || hovered,
-    };
-    let hover = if hovered { 1.0 } else { 0.0 };
-    glass_panel(painter, rect, config, time, hover);
-}
-
-/// Glass tooltip frame
-pub fn glass_tooltip_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(10.0))
-        .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-}
-
-/// Paint glass tooltip
-pub fn paint_glass_tooltip(ui: &mut egui::Ui, time: f64) {
-    let rect = ui.max_rect();
-    let painter = ui.painter();
-    let config = GlassConfig {
-        level: GlassLevel::Strong,
-        corner_radius: 10.0,
-        animate: false,
-        shimmer: false,
-    };
-    glass_panel(painter, rect, config, time, 0.0);
-}
-
-/// Glass modal frame
-pub fn glass_modal_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(16.0))
-        .inner_margin(egui::Margin::symmetric(24.0, 20.0))
-}
-
-/// Paint glass modal
-pub fn paint_glass_modal(ui: &mut egui::Ui, time: f64) {
-    let rect = ui.max_rect();
-    let painter = ui.painter();
-    crate::glass::glass_modal(painter, rect, time);
 }
 
 #[cfg(test)]
