@@ -92,7 +92,7 @@ const HELP: &str = "rigcontrol — управление подсветкой AJA
   rigcontrol pump color RRGGBB       залить экран цветом
   rigcontrol pump image <файл>        картинка или гифка (png, jpg, gif, bmp)
   rigcontrol pump scene [опции]      часы и датчики (CPU/GPU/RAM/сеть), обновление раз в секунду
-        --theme ИМЯ        тема (список: pump themes), по умолчанию «Классика»
+        --theme ИМЯ        тема (список: pump themes), по умолчанию «Шокола»
         --bg ФАЙЛ          свой фон (первый кадр картинки/гифки)
         --brightness 0–100  яркость фона
         --add ТИП:X:Y[:МАСШТАБ[:ЦВЕТ]]  добавить объект, например cputemp:20:180:1.2:FF8800
@@ -372,7 +372,7 @@ fn run_pump(args: &[String]) -> Result<(), String> {
             for t in lcdscene::all_themes() {
                 let bg = t
                     .image
-                    .map(|i| format!(" · фон в оригинале: {i} (свой — --bg)"))
+                    .map(|i| format!(" · фон: {i} (свой — --bg)"))
                     .unwrap_or_default();
                 println!("  {:<12} {} → {}{}", t.name, t.top, t.bottom, bg);
             }
@@ -426,7 +426,7 @@ fn run_pump(args: &[String]) -> Result<(), String> {
         "scene" => {
             use rigcontrol_core::lcdscene::{self, Background, Fonts, LcdItem, LcdKind};
             use rigcontrol_core::telemetry::Telemetry;
-            let mut theme_name = String::from("Классика");
+            let mut theme_name = String::from("Шокола");
             let mut bg_path: Option<String> = None;
             let mut brightness: Option<f64> = None;
             let mut preview: Option<String> = None;

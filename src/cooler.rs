@@ -356,7 +356,7 @@ pub fn load_image(
 ) -> Result<Vec<LcdFrame>, String> {
     // Встроенная картинка темы (pack://…/Assets/Имя) — из программы, а не с диска.
     if let Some(name) = crate::pump_art::resource_name(&path.to_string_lossy()) {
-        let bytes = crate::pump_art::bytes(name)
+        let bytes = crate::pump_art::for_screen(name, (height > width) != matches!(rotation, 90 | 270))
             .ok_or_else(|| format!("нет встроенной картинки {name}"))?;
         let gif = name.to_ascii_lowercase().ends_with(".gif");
         return load_bytes(bytes, gif, width, height, rotation, crop, keep);

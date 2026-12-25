@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, TextureHandle, Vec2};
 
 use crate::mouse::{McMouse, MouseConfig, MouseKey, MouseStatus};
+use crate::icons::Icon;
 use crate::mousekeys;
 use crate::ui_kit as kit;
 
@@ -657,7 +658,7 @@ impl MousePanel {
                     kit::cap(ui, kit::ellipsize(&self.info, 200));
                 }
                 ui.add_space(10.0);
-                if kit::primary(ui, "Найти мышь").clicked() {
+                if kit::main_button(ui, Icon::Reload, "Найти мышь", true).clicked() {
                     self.refresh_async(&ctx);
                 }
             });
@@ -701,15 +702,9 @@ impl MousePanel {
                     ui.add_space(10.0);
                 }
                 let link = if self.wireless { "2.4 ГГц" } else { "USB" };
-                ui.label(kit::icon_text(
-                    if self.wireless {
-                        kit::glyph::WIRELESS
-                    } else {
-                        kit::glyph::USB
-                    },
-                    14.0,
-                    kit::TEXT,
-                ));
+                let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
+                let icon = if self.wireless { Icon::Wifi } else { Icon::Usb };
+                crate::icons::draw(ui.painter(), icon, r.center(), 17.0, kit::MUTED);
                 ui.label(egui::RichText::new(link).color(kit::TEXT));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cur = self.cfg.as_ref().map(|c| c.profile.min(2));
@@ -755,23 +750,14 @@ impl MousePanel {
         });
         ui.add_space(14.0);
 
-        // Вкладки как в M HUB.
-        ui.horizontal(|ui| {
-            for (i, t) in ["Кнопки", "DPI", "Производительность", "Устройство"]
-                .into_iter()
-                .enumerate()
-            {
-                if tab_button(ui, self.tab == i as u8, t).clicked() {
-                    self.tab = i as u8;
-                    self.listening = false;
-                }
-                ui.add_space(18.0);
-            }
-            if self.busy() {
-                ui.spinner();
+        ui.add_enabled_ui(true, |ui| {
+            let tabs = ["Кнопки", "DPI", "Отклик и сенсор", "Устройство"];
+            if let Some(i) = kit::segments(ui, &tabs, Some(self.tab as usize)) {
+                self.tab = i as u8;
+                self.listening = false;
             }
         });
-        ui.add_space(14.0);
+        ui.add_space(10.0);
 
         let enabled = !self.busy();
         ui.add_enabled_ui(enabled, |ui| match self.tab {
@@ -796,7 +782,7 @@ impl MousePanel {
     fn ui_keys(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Option<String> {
         let mut msg = None;
         let list_w = 340.0;
-        let scheme_w = (ui.available_width() - list_w - 16.0).max(420.0);
+        let scheme_w = (ui.available_width() - list_w - 36.0).max(420.0);
         ui.horizontal_top(|ui| {
             // Схема мыши с подписями кнопок.
             ui.vertical(|ui| {
@@ -811,7 +797,7 @@ impl MousePanel {
                         let text = if self.armed(RESET_KEYS) {
                             "Точно сбросить?"
                         } else {
-                            "↺ Сброс"
+                            "Как с завода"
                         };
                         if ui
                             .button(text)
@@ -853,20 +839,14 @@ impl MousePanel {
                     ui.add_space(10.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.key_search)
-                            .hint_text("🔍 Поиск функции")
+                            .hint_text("Найти действие")
                             .desired_width(f32::INFINITY),
                     );
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        for (i, t) in ["Система", "Клавиатура"].into_iter().enumerate()
-                        {
-                            if tab_button(ui, self.key_cat == i as u8, t).clicked() {
-                                self.key_cat = i as u8;
-                                self.listening = false;
-                            }
-                            ui.add_space(12.0);
-                        }
-                    });
+                    if let Some(i) = kit::segments(ui, &["Действия", "Сочетание клавиш"], Some(self.key_cat as usize)) {
+                        self.key_cat = i as u8;
+                        self.listening = false;
+                    }
                     ui.add_space(6.0);
                     if self.key_cat == 0 {
                         if let Some(key) = self.action_list(ui) {
@@ -884,7 +864,7 @@ impl MousePanel {
     /// Схема: картинка мыши сверху, слева ЛКМ / Вперёд / Назад, справа ПКМ / СКМ, линии к кнопкам.
     fn key_scheme(&mut self, ui: &mut egui::Ui) -> Option<usize> {
         let w = ui.available_width();
-        let h = 470.0;
+        let h = 430.0;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), Sense::hover());
         let pic_h = h - 30.0;
         let pic_w = pic_h * 320.0 / 637.0;
@@ -954,7 +934,7 @@ impl MousePanel {
                 kit::CARD
             };
             let stroke = if sel { kit::ACCENT } else { kit::LINE };
-            painter.rect(pill, 22.0, fill, Stroke::new(1.0_f32, stroke));
+            painter.rect(pill, 12.0, fill, Stroke::new(1.0_f32, stroke));
             painter.text(
                 pill.center_top() + egui::vec2(0.0, 13.0),
                 Align2::CENTER_CENTER,
@@ -1079,7 +1059,7 @@ impl MousePanel {
         } else {
             let w = ui.available_width();
             if ui
-                .add_sized([w, 40.0], egui::Button::new("⌨  Записать сочетание"))
+                .add_sized([w, 40.0], egui::Button::new("Записать сочетание"))
                 .clicked()
             {
                 self.listening = true;
@@ -1156,7 +1136,7 @@ impl MousePanel {
                 let text = if self.armed(RESET_DPI) {
                     "Точно?"
                 } else {
-                    "↺ Сброс"
+                    "Как с завода"
                 };
                 if ui
                     .button(text)
@@ -1178,7 +1158,7 @@ impl MousePanel {
         ui.add_space(12.0);
         kit::cap(ui, "Нажмите на номер уровня, чтобы сделать его текущим. На мыши уровни переключает кнопка под колесом — индикатор горит цветом уровня.");
         ui.add_space(10.0);
-        let col_w = ((ui.available_width() - 16.0) / 2.0).max(320.0);
+        let col_w = ((ui.available_width() - 46.0) / 2.0).max(320.0);
         let max = self.max_dpi;
         for row in 0..3 {
             ui.horizontal_top(|ui| {
@@ -1277,22 +1257,19 @@ impl MousePanel {
 
     fn ui_perf(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut sensor = false;
-        let half = ((ui.available_width() - 16.0) / 2.0).max(340.0);
+        let half = ((ui.available_width() - 36.0) / 2.0).max(320.0);
         ui.horizontal_top(|ui| {
             // Левая колонка: режим, частота, антидребезг; питание.
             ui.vertical(|ui| {
                 ui.set_width(half);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    kit::h2(ui, "Производительность и отклик");
-                    ui.add_space(10.0);
+                kit::block(ui, "Производительность и отклик", |ui| {
                     section(ui, "Выбор режима", None);
                     ui.horizontal(|ui| {
                         let w = (ui.available_width() - 16.0) / 3.0;
                         for (v, title, sub) in [
-                            (0u8, "Режим мощности", "Экономит батарею, отклик — для работы и игр"),
-                            (1, "Игровой режим", "Быстрее отклик, батарея садится быстрее"),
-                            (2, "Суперрежим", "Максимум сенсора; нужна свежая прошивка"),
+                            (0u8, "Обычный", "Экономит батарею, отклик — для работы и игр"),
+                            (1, "Игровой", "Быстрее отклик, батарея садится быстрее"),
+                            (2, "Супер", "Максимум сенсора; нужна свежая прошивка"),
                         ] {
                             if mode_card(ui, w, self.mode == v, title, sub).clicked() && self.mode != v {
                                 self.mode = v;
@@ -1325,10 +1302,7 @@ impl MousePanel {
                     }
                 });
                 ui.add_space(16.0);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    kit::h2(ui, "Питание и система");
-                    ui.add_space(10.0);
+                kit::block(ui, "Питание и система", |ui| {
                     section(ui, "Сон, минут", Some("Без движения мышь засыпает через это время в режимах 2,4 ГГц и Bluetooth. Будит клик."));
                     let mut never = self.sleep == 0;
                     let mut write = false;
@@ -1357,31 +1331,20 @@ impl MousePanel {
             // Правая колонка: поворот, высота отрыва; оптимизация движения.
             ui.vertical(|ui| {
                 ui.set_width(half);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    kit::h2(ui, "Отслеживание и калибровка");
-                    ui.add_space(10.0);
+                kit::block(ui, "Отслеживание и калибровка", |ui| {
                     section(ui, "Вращение", Some("Угол сенсора под ваш хват, −30…30°."));
                     if rotate_dial(ui, &mut self.rotate) {
                         sensor = true;
                     }
                     ui.add_space(10.0);
                     section(ui, "Дистанция отрыва от поверхности", Some("Высота, при которой сенсор перестаёт отслеживать поверхность."));
-                    ui.horizontal(|ui| {
-                        for (v, t) in [(0u8, "0,7 мм"), (1, "1 мм"), (2, "2 мм")] {
-                            if ui.radio(self.lod == v, t).clicked() && self.lod != v {
-                                self.lod = v;
-                                sensor = true;
-                            }
-                            ui.add_space(10.0);
-                        }
-                    });
+                    if let Some(i) = kit::segments(ui, &["0,7 мм", "1 мм", "2 мм"], Some(usize::from(self.lod))) {
+                        sensor |= self.lod != i as u8;
+                        self.lod = i as u8;
+                    }
                 });
                 ui.add_space(16.0);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    kit::h2(ui, "Оптимизация движения");
-                    ui.add_space(10.0);
+                kit::block(ui, "Оптимизация движения", |ui| {
                     for (v, title, sub) in [
                         (&mut self.motion, "Motion Sync", "Синхронизирует отчёты сенсора с частотой опроса: ровнее движение, примерно +1 мс задержки."),
                         (&mut self.ripple, "Ripple Control", "Убирает дрожание курсора на высоком DPI."),
@@ -1393,7 +1356,7 @@ impl MousePanel {
                                 ui.label(egui::RichText::new(title).font(kit::semibold(13.5)).color(kit::TEXT));
                                 kit::cap(ui, sub);
                             });
-                            if toggle(ui, v).clicked() {
+                            if kit::toggle(ui, v, "").changed() {
                                 sensor = true;
                             }
                         });
@@ -1421,10 +1384,7 @@ impl MousePanel {
             ui.vertical(|ui| {
                 ui.set_width((ui.available_width()).min(600.0));
                 ui.add_space(40.0);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(egui::RichText::new("Об устройстве").font(kit::semibold(15.0)).color(kit::TEXT));
-                    ui.add_space(8.0);
+                kit::block(ui, "Об устройстве", |ui| {
                     egui::Grid::new("mouse-about").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
                         let rows = [
                             ("Модель", self.head.clone()),
@@ -1468,10 +1428,7 @@ impl MousePanel {
                     });
                 });
                 ui.add_space(16.0);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(egui::RichText::new("Шпаргалка").font(kit::semibold(15.0)).color(kit::TEXT));
-                    ui.add_space(6.0);
+                kit::block(ui, "Шпаргалка", |ui| {
                     for (k, v) in [
                         ("Донгл 2.4G:", "переключатель — 2.4G. Привязать заново: выньте приёмник, зажмите ЛКМ + СКМ + ПКМ на 5 секунд (индикатор часто мигает зелёным), вставьте приёмник и держите мышь ближе 20 см."),
                         ("Bluetooth:", "переключатель — B, выберите мышь в списке устройств. Настройки из программы — через донгл или кабель."),
@@ -1663,85 +1620,26 @@ fn section(ui: &mut egui::Ui, title: &str, hint: Option<&str>) {
     ui.add_space(6.0);
 }
 
-/// Вкладка с подчёркиванием (как в M HUB).
-fn tab_button(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
-    let font = kit::semibold(14.5);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), font.clone(), kit::TEXT);
-    let (rect, resp) =
-        ui.allocate_exact_size(galley.size() + egui::vec2(0.0, 10.0), Sense::click());
-    let color = if selected || resp.hovered() {
-        kit::TEXT
-    } else {
-        kit::MUTED
-    };
-    ui.painter()
-        .text(rect.left_top(), Align2::LEFT_TOP, text, font, color);
-    if selected {
-        ui.painter().line_segment(
-            [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(2.0_f32, kit::TEXT),
-        );
-    }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// Кнопка сегментного переключателя.
+/// Кнопка-вариант.
 fn segment(ui: &mut egui::Ui, selected: bool, text: &str, enabled: bool) -> egui::Response {
-    let fill = if selected { kit::TEXT } else { kit::SURFACE2 };
-    let color = if selected { Color32::BLACK } else { kit::TEXT };
-    let b = egui::Button::new(
-        egui::RichText::new(text)
-            .font(kit::semibold(13.0))
-            .color(color),
-    )
-    .fill(fill)
-    .min_size(egui::vec2(52.0, 32.0));
-    ui.add_enabled(enabled, b)
+    let (fill, ink) = if selected { (kit::ACCENT, kit::INK) } else { (kit::CHIP, kit::TEXT) };
+    let b = egui::Button::new(egui::RichText::new(text).size(13.5).color(ink))
+        .fill(fill)
+        .rounding(10.0)
+        .min_size(egui::vec2(50.0, 34.0));
+    ui.add_enabled(enabled, b).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Карточка режима сенсора: выбранная — светлая.
+/// Карточка режима сенсора: выбранная — с розовой рамкой.
 fn mode_card(ui: &mut egui::Ui, w: f32, selected: bool, title: &str, sub: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 92.0), Sense::click());
-    let (fill, tc, sc) = if selected {
-        (kit::TEXT, Color32::BLACK, Color32::from_gray(70))
-    } else if resp.hovered() {
-        (kit::HOVER, kit::TEXT, kit::MUTED)
-    } else {
-        (kit::SURFACE2, kit::TEXT, kit::MUTED)
-    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 104.0), Sense::click());
     let painter = ui.painter();
-    painter.rect(rect, 10.0, fill, Stroke::new(1.0_f32, kit::LINE));
-    painter.text(
-        rect.left_top() + egui::vec2(12.0, 12.0),
-        Align2::LEFT_TOP,
-        title,
-        kit::semibold(13.5),
-        tc,
-    );
-    let galley = painter.layout(sub.to_string(), FontId::proportional(11.5), sc, w - 24.0);
-    painter.galley(rect.left_top() + egui::vec2(12.0, 34.0), galley, sc);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// Переключатель (ToggleSwitch). Возвращает ответ с clicked при смене.
-fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
-    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(42.0, 22.0), Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-        resp.mark_changed();
-    }
-    let t = ui.ctx().animate_bool(resp.id, *on);
-    let painter = ui.painter();
-    let fill = if *on { kit::TEXT } else { kit::SURFACE2 };
-    painter.rect(rect, 11.0, fill, Stroke::new(1.0_f32, kit::LINE_HOVER));
-    let x = rect.left() + 11.0 + (rect.width() - 22.0) * t;
-    painter.circle_filled(
-        egui::pos2(x, rect.center().y),
-        8.0,
-        if *on { Color32::BLACK } else { kit::MUTED },
-    );
+    let fill = if selected || resp.hovered() { kit::HOVER } else { kit::CHIP };
+    let edge = if selected { Stroke::new(1.5_f32, kit::ACCENT) } else { Stroke::NONE };
+    painter.rect(rect, 10.0, fill, edge);
+    painter.text(rect.left_top() + egui::vec2(12.0, 12.0), Align2::LEFT_TOP, title, kit::semibold(13.5), kit::TEXT);
+    let galley = painter.layout(sub.to_string(), FontId::proportional(11.5), kit::MUTED, w - 20.0);
+    painter.galley(rect.left_top() + egui::vec2(12.0, 34.0), galley, kit::MUTED);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

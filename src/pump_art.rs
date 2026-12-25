@@ -1,25 +1,30 @@
-//! Встроенные картинки тем экрана помпы — те же, что Assets/*.jpg|gif в C#-версии.
-//! В settings.json C# хранит их как «pack://application:,,,/Assets/AnimeHina.gif» (CoolerBackground),
-//! поэтому такие пути понимают обе версии.
+//! Встроенные картинки тем экрана помпы. В settings.json они записаны как
+//! «pack://application:,,,/Assets/Pink.jpg» (CoolerBackground).
 
 /// Префикс встроенной картинки (LcdRender.IsResource в C#).
 pub const PACK: &str = "pack://application:,,,/Assets/";
 
-/// Встроенная картинка по имени файла (AsciiArt.jpg, AnimeHina.gif, …).
+/// Встроенная картинка по имени файла. У каждой есть вертикальный вариант …Tall.jpg.
 pub fn bytes(name: &str) -> Option<&'static [u8]> {
     Some(match name {
-        "AsciiArt.jpg" => include_bytes!("../assets/themes/AsciiArt.jpg"),
-        "AsciiArtDark.jpg" => include_bytes!("../assets/themes/AsciiArtDark.jpg"),
-        "ArtMangaDark.jpg" => include_bytes!("../assets/themes/ArtMangaDark.jpg"),
-        "ArtDotsDark.jpg" => include_bytes!("../assets/themes/ArtDotsDark.jpg"),
-        "AnimeHina.gif" => include_bytes!("../assets/themes/AnimeHina.gif"),
-        "AnimeLace.gif" => include_bytes!("../assets/themes/AnimeLace.gif"),
-        "AnimeEyes.gif" => include_bytes!("../assets/themes/AnimeEyes.gif"),
-        "AnimeEars.gif" => include_bytes!("../assets/themes/AnimeEars.gif"),
-        "AnimeMaid.gif" => include_bytes!("../assets/themes/AnimeMaid.gif"),
-        "AnimeWarm.jpg" => include_bytes!("../assets/themes/AnimeWarm.jpg"),
+        "Pink.jpg" => include_bytes!("../assets/themes/Pink.jpg"),
+        "PinkTall.jpg" => include_bytes!("../assets/themes/PinkTall.jpg"),
+        "Winter.jpg" => include_bytes!("../assets/themes/Winter.jpg"),
+        "WinterTall.jpg" => include_bytes!("../assets/themes/WinterTall.jpg"),
+        "Gothic.jpg" => include_bytes!("../assets/themes/Gothic.jpg"),
+        "GothicTall.jpg" => include_bytes!("../assets/themes/GothicTall.jpg"),
+        "Sketch.jpg" => include_bytes!("../assets/themes/Sketch.jpg"),
+        "SketchTall.jpg" => include_bytes!("../assets/themes/SketchTall.jpg"),
+        "Maid.jpg" => include_bytes!("../assets/themes/Maid.jpg"),
+        "MaidTall.jpg" => include_bytes!("../assets/themes/MaidTall.jpg"),
         _ => return None,
     })
+}
+
+/// Картинка под форму экрана: для вертикального — вертикальный вариант.
+pub fn for_screen(name: &str, tall: bool) -> Option<&'static [u8]> {
+    let vertical = tall.then(|| name.replace(".jpg", "Tall.jpg"));
+    vertical.as_deref().and_then(bytes).or_else(|| bytes(name))
 }
 
 /// Путь к встроенной картинке: «pack://…/Assets/Имя» → «Имя».
@@ -47,22 +52,12 @@ mod tests {
 
     #[test]
     fn pack_paths() {
-        let p = pack_uri("AnimeHina.gif");
-        assert_eq!(resource_name(&p), Some("AnimeHina.gif"));
-        assert!(bytes("AnimeHina.gif").is_some());
-        assert_eq!(resource_name("C:\\pic.gif"), None);
-        for name in [
-            "AsciiArt.jpg",
-            "AsciiArtDark.jpg",
-            "ArtMangaDark.jpg",
-            "ArtDotsDark.jpg",
-            "AnimeLace.gif",
-            "AnimeEyes.gif",
-            "AnimeEars.gif",
-            "AnimeMaid.gif",
-            "AnimeWarm.jpg",
-        ] {
+        let p = pack_uri("Pink.jpg");
+        assert_eq!(resource_name(&p), Some("Pink.jpg"));
+        assert_eq!(resource_name("C:/pic.gif"), None);
+        for name in crate::lcdscene::all_themes().iter().filter_map(|t| t.image) {
             assert!(bytes(name).is_some(), "{name}");
+            assert_ne!(for_screen(name, true), bytes(name), "{name}: нет вертикальной");
         }
     }
 }

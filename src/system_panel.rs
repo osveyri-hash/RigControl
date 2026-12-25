@@ -654,9 +654,7 @@ impl SystemPanel {
         };
 
         // ── Характеристики ──
-        kit::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            title(ui, "Характеристики");
+        kit::block(ui, "Характеристики", |ui| {
             match &specs {
                 None => {
                     ui.horizontal(|ui| {
@@ -667,7 +665,6 @@ impl SystemPanel {
                 Some(sp) => spec_rows(ui, &sp.rows),
             }
         });
-        ui.add_space(gap);
 
         // ── Curve Optimizer и тайминги памяти ──
         two(
@@ -676,21 +673,16 @@ impl SystemPanel {
             half,
             gap,
             |ui| {
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, "Curve Optimizer");
+                kit::block(ui, "Curve Optimizer", |ui| {
                     co_card(ui, zen.as_ref(), zen_loading);
                 });
             },
             |ui| {
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, "Тайминги памяти");
+                kit::block(ui, "Тайминги памяти", |ui| {
                     timings_card(ui, zen.as_ref(), zen_loading);
                 });
             },
         );
-        ui.add_space(gap);
 
         // ── Андервольтинг: запись, итоги под нагрузкой ──
         kit::card().show(ui, |ui| {
@@ -744,7 +736,6 @@ impl SystemPanel {
                 }
             }
         });
-        ui.add_space(gap);
 
         // ── Таблицы: сейчас, пик, паспорт ──
         let cpu_title = specs
@@ -763,9 +754,7 @@ impl SystemPanel {
             half,
             gap,
             |ui| {
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, &cpu_title);
+                kit::block(ui, &cpu_title, |ui| {
                     metric_table(
                         ui,
                         "sys_cpu",
@@ -778,9 +767,7 @@ impl SystemPanel {
                 });
             },
             |ui| {
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, &gpu_title);
+                kit::block(ui, &gpu_title, |ui| {
                     metric_table(
                         ui,
                         "sys_gpu",
@@ -793,12 +780,9 @@ impl SystemPanel {
                 });
             },
         );
-        ui.add_space(gap);
 
         // ── Как андервольтить: советы под свою модель (паспорт) или общие ──
-        kit::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            title(ui, "Как андервольтить");
+        kit::block(ui, "Как андервольтить", |ui| {
             let cpu_tips = specs
                 .as_ref()
                 .and_then(|s| s.cpu.as_ref())
@@ -851,7 +835,6 @@ fn two(
         });
     } else {
         left(ui);
-        ui.add_space(gap);
         right(ui);
     }
 }

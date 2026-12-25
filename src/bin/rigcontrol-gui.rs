@@ -16,6 +16,7 @@ mod chocola;
 use rigcontrol_core::device_art::{self, DeviceArt};
 use rigcontrol_core::fan_curve;
 use rigcontrol_core::fans::{FanControl, FanState};
+use rigcontrol_core::icons::{self, Icon};
 use rigcontrol_core::kb_light::KbLight;
 use rigcontrol_core::key_painter::KeyPainter;
 use rigcontrol_core::keypaint;
@@ -234,10 +235,6 @@ struct App {
     /// Вентиляторы: анимация плиток, выбранный канал, раскрыт ли список неподключённых.
     fan_anim: std::collections::HashMap<String, FanAnim>,
     fan_sel: Option<String>,
-    /// Где плитка выбранного вентилятора (рядом с ней — окошко настроек) и когда окошко открылось.
-    fan_sel_rect: Option<egui::Rect>,
-    fan_pop_for: Option<String>,
-    fan_pop_at: std::time::Instant,
     /// Подсветка: движки эффектов для большого предпросмотра и для карточек режимов.
     argb_hero: rigcontrol_core::argb::Renderer,
     /// Картинки СЖО и вентилятора с живыми светодиодами и крыльчаткой.
@@ -453,9 +450,6 @@ impl App {
             scr_loaded: false,
             fan_anim: Default::default(),
             fan_sel: None,
-            fan_sel_rect: None,
-            fan_pop_for: None,
-            fan_pop_at: std::time::Instant::now(),
             argb_hero: rigcontrol_core::argb::Renderer::new(),
             led_art: Default::default(),
             armoury_state: None,
@@ -777,7 +771,7 @@ impl App {
                 self.s
                     .cooler_theme
                     .clone()
-                    .unwrap_or_else(|| "Классика".into())
+                    .unwrap_or_else(|| lcdscene::default_theme().name.into())
             )
         };
         tiles.push(Tile {
@@ -901,246 +895,163 @@ impl App {
         go
     }
 
-    /// Шапка вкладки в том же стиле, что плитки на главной: картинка, название, о чём страница, связь.
+    /// Заголовок вкладки: иконка, название, о чём страница и связь с устройством.
     fn page_header(&mut self, ui: &mut egui::Ui) {
         use egui::*;
         let tab = self.tab;
         if tab == Tab::Microphone {
             self.maono.poll(ui.ctx());
         }
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 12., 104.), Sense::hover());
-        let p = ui.painter().clone();
-        liquid::draw(&p, r, 24., Surface::Tile, 0.);
-        let art = Rect::from_center_size(r.left_center() + vec2(78., 0.), vec2(112., 84.));
-        let tile = self.tiles().into_iter().find(|t| t.tab == tab);
-        let tex = tile.as_ref().and_then(|t| self.art.texture(ui.ctx(), t.key));
-        if let Some(tex) = tex {
-            let k = (art.width() / tex.size_vec2().x).min(art.height() / tex.size_vec2().y);
-            let place = Rect::from_center_size(art.center(), tex.size_vec2() * k);
-            let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
-            p.image(tex.id(), place.translate(vec2(3., 5.)), uv, Color32::from_black_alpha(90));
-            p.image(tex.id(), place, uv, Color32::WHITE);
-        } else {
-            p.circle_filled(art.center(), 29., kit::ACCENT.gamma_multiply(0.18));
-            p.circle_stroke(art.center(), 29., Stroke::new(1.2_f32, kit::ACCENT));
-            shortcut(&p, art.center(), tab, kit::ACCENT);
-        }
-        let x = r.left() + 154.;
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 12., 58.), Sense::hover());
+        let p = ui.painter();
+        let badge = Rect::from_center_size(r.left_center() + vec2(23., 0.), Vec2::splat(44.));
+        p.rect_filled(badge, 13., kit::ACCENT.gamma_multiply(0.16));
+        shortcut(p, badge.center(), tab, kit::ACCENT);
+        let x = badge.right() + 14.;
+        p.text(pos2(x, r.top() + 19.), Align2::LEFT_CENTER, tab.title(), kit::semibold(21.), kit::TEXT);
         p.text(
-            pos2(x, r.top() + 39.),
-            Align2::LEFT_CENTER,
-            tab.title(),
-            kit::semibold(24.),
-            kit::TEXT,
-        );
-        p.text(
-            pos2(x, r.top() + 69.),
+            pos2(x, r.top() + 43.),
             Align2::LEFT_CENTER,
             tab.about(),
-            FontId::proportional(13.5),
+            FontId::proportional(13.),
             kit::MUTED,
         );
-        // У остальных страниц связь и кнопки к ней — в первой карточке.
-        if let Some(t) = tile.filter(|_| matches!(tab, Tab::Keyboard | Tab::Mouse | Tab::Microphone)) {
+        if let Some(t) = self.tiles().into_iter().find(|t| t.tab == tab) {
             let (text, ok) = t.status.line();
-            let shown = p.text(
-                r.right_center() - vec2(26., 0.),
-                Align2::RIGHT_CENTER,
-                text,
-                FontId::proportional(13.5),
-                if ok { kit::TEXT } else { kit::MUTED },
-            );
-            kit::status_dot(&p, shown.left_center() - vec2(14., 0.), 4., ok);
+            let color = if ok { kit::TEXT } else { kit::MUTED };
+            let at = r.right_center() - vec2(4., 0.);
+            let shown = p.text(at, Align2::RIGHT_CENTER, text, FontId::proportional(13.5), color);
+            kit::status_dot(p, shown.left_center() - vec2(14., 0.), 4., ok);
         }
     }
 
     fn ui_keyboard(&mut self, ui: &mut egui::Ui) {
         let ks = self.kb.state();
-        ui.horizontal(|ui| {
-            for (i, title) in ["Подсветка и экран", "Цвета клавиш"].iter().enumerate()
-            {
-                if pill(ui, title, self.kb_tab == i as u8).clicked() {
-                    self.kb_tab = i as u8;
-                }
+        if !ks.connected() {
+            kit::block(ui, "", |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Клавиатура не найдена. Подключите кабель или донгл.");
+                    if kit::icon_button(ui, Icon::Reload, "Найти", true).clicked() {
+                        self.kb.reconnect();
+                    }
+                });
+            });
+        }
+        let tabs = ["Подсветка", "Цвета клавиш", "Экранчик"];
+        if let Some(i) = kit::segments(ui, &tabs, Some(self.kb_tab as usize)) {
+            self.kb_tab = i as u8;
+        }
+        ui.add_space(10.);
+        match self.kb_tab {
+            0 => self.ui_light(ui, &ks),
+            1 => self.ui_paint(ui, &ks),
+            _ => {
+                let mut cols = kit::split(ui, &[1., 1.15]);
+                kit::block(&mut cols[0], "Как будет на экранчике", |ui| self.ui_screen(ui));
+                kit::block(&mut cols[1], "Картинка или гифка", |ui| self.ui_screen_controls(ui, &ks));
+                kit::join(ui, cols);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !ks.connected() && ui.button("Найти клавиатуру").clicked() {
-                    self.kb.reconnect();
-                }
-            });
-        });
-        ui.add_space(12.);
-        if self.kb_tab == 0 {
-            ui.spacing_mut().item_spacing.x = 18.;
-            ui.columns(2, |cols| {
-                kit::card().show(&mut cols[0], |ui| {
-                    ui.set_width(ui.available_width());
-                    self.ui_light(ui, &ks);
-                });
-                kit::card().show(&mut cols[1], |ui| {
-                    ui.set_width(ui.available_width());
-                    self.ui_screen(ui, &ks);
-                });
-            });
-        } else {
-            self.ui_paint(ui, &ks);
         }
     }
 
-    fn ui_light(&mut self, ui: &mut egui::Ui, ks: &rigcontrol_core::kb_light::KbState) {
-        ui.horizontal(|ui| {
-            kit::h2(ui, "Подсветка клавиш");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut on = !ks.off;
-                if ks.connected() && kit::toggle(ui, &mut on, "Включена").changed() {
-                    self.demo = None;
-                    self.kb.set_on(on);
-                }
-            });
-        });
-        ui.add_space(10.);
-        kit::cap(ui, "Эффект");
+    fn ui_light(&mut self, ui_parent: &mut egui::Ui, ks: &rigcontrol_core::kb_light::KbState) {
         let before = self.s.effect;
-        let w = ui.available_width();
-        egui::ComboBox::from_id_salt("kb_effect")
-            .selected_text(protocol::effect_name(self.s.effect))
-            .width(w)
-            .height(420.0)
-            .show_ui(ui, |ui| {
-                for (i, (name, _)) in protocol::EFFECTS.iter().enumerate() {
-                    if i == 20 {
-                        ui.separator();
-                        ui.label(
-                            egui::RichText::new("Свои эффекты — только по кабелю")
-                                .size(11.0)
-                                .color(theme::MUTED),
-                        );
-                    }
-                    ui.selectable_value(&mut self.s.effect, i as i32, *name);
+        let mut cols = kit::split(ui_parent, &[1.25, 1.]);
+        {
+            let ui = &mut cols[0];
+            let names: Vec<&str> = protocol::EFFECTS.iter().map(|e| e.0).collect();
+            let at = self.s.effect as usize;
+            kit::block(ui, "Эффект", |ui| {
+                if let Some(i) = kit::segments(ui, &names[..20], (at < 20).then_some(at)) {
+                    self.s.effect = i as i32;
                 }
             });
+            kit::block(ui, "Свои эффекты, только по кабелю", |ui| {
+                if let Some(i) = kit::segments(ui, &names[20..], at.checked_sub(20)) {
+                    self.s.effect = i as i32 + 20;
+                }
+            });
+        }
         if self.s.effect != before {
             self.demo = None;
             self.on_effect_changed();
         }
-
         // Радуга недоступна: у «Разноцветного» и «Спектра» она всегда (в прошивке), при синхронизации цвет
         // берётся из гифки, свои эффекты рисуются выбранным цветом (UpdateRainbowUi в C#).
-        ui.add_space(14.0);
         let mode = protocol::effect_mode(self.s.effect);
         let forced = matches!(mode, 6 | 8);
         let custom = rigcontrol_core::effects::is_custom(mode);
-        let locked = forced || self.s.sync_light || custom;
         let manual =
             !forced && !self.s.sync_light && !rigcontrol_core::effects::is_rainbow_flow(mode);
-        if manual {
-            ui.horizontal_wrapped(|ui| {
-                if !locked {
-                    kit::toggle(ui, &mut self.s.rainbow, "Радуга");
-                }
-                if custom || !self.s.rainbow {
-                    kit::cap(ui, "Цвет");
-
-                    hex_row(ui, "kb_light_hex", &mut self.color_text, &mut self.kb_color);
-                }
-            });
-        }
-        kit::cap(ui, format!("Яркость   {} / 5", self.s.brightness));
-        ui.spacing_mut().slider_width = ui.available_width();
-        ui.add(egui::Slider::new(&mut self.s.brightness, 0..=5).show_value(false));
-        ui.add_space(8.);
-        kit::cap(ui, format!("Скорость   {} / 5", self.s.speed));
-        ui.add(egui::Slider::new(&mut self.s.speed, 0..=5).show_value(false));
-        ui.add_space(10.);
-        if custom && !ks.wired() {
-            kit::cap(ui, "Для этого эффекта подключите USB.");
-        }
-        if self.s.sync_light {
-            kit::cap(ui, "Синхронизация с GIF включена");
-        }
-
-        ui.collapsing("Дополнительно", |ui| {
-            // Синхронизация с GIF (SyncLightCheck / SyncStyleCombo).
-            ui.add_space(10.0);
-            kit::toggle(ui, &mut self.s.sync_light, "Синхронизация с GIF");
-            let styles = [
-                "Изображение на клавишах",
-                "Волна от экрана",
-                "Один цвет кадра",
-            ];
-            let w = ui.available_width();
+        let ui = &mut cols[1];
+        kit::block(ui, "Свет", |ui| {
+            let mut on = !ks.off;
+            if ks.connected() && switch_row(ui, &mut on, "Подсветка включена", "") {
+                self.demo = None;
+                self.kb.set_on(on);
+            }
+            kit::slider(ui, "Яркость", &mut self.s.brightness, 0..=5, |v| format!("{v} из 5"));
+            kit::slider(ui, "Скорость", &mut self.s.speed, 0..=5, |v| format!("{v} из 5"));
+            if custom && !ks.wired() {
+                kit::cap(ui, "Для этого эффекта подключите кабель.");
+            }
+            if let Some(n) = &ks.note {
+                ui.add(egui::Label::new(egui::RichText::new(n).size(12.5).color(theme::BAD)).wrap());
+            }
+        });
+        kit::block(ui, "Цвет", |ui| {
+            if manual && !custom {
+                switch_row(ui, &mut self.s.rainbow, "Радуга", "");
+            }
+            if manual && (custom || !self.s.rainbow) {
+                hex_row(ui, "kb_light_hex", &mut self.color_text, &mut self.kb_color);
+                swatches(ui, &mut self.kb_color);
+            } else if !manual {
+                kit::cap(ui, if self.s.sync_light { "Цвета берутся из гифки." } else { "Этот эффект всегда радужный." });
+            }
+        });
+        kit::block(ui, "Направление", |ui| {
+            let names = ["Вариант 1", "Вариант 2", "Вариант 3", "Вариант 4"];
+            if let Some(i) = kit::segments(ui, &names, Some(self.s.direction.clamp(0, 3) as usize)) {
+                self.s.direction = i as i32;
+            }
+        });
+        kit::block(ui, "Вместе с гифкой", |ui| {
+            switch_row(ui, &mut self.s.sync_light, "Повторять гифку с экранчика", "");
             if self.s.sync_light {
-                egui::ComboBox::from_id_salt("kb_sync_style")
-                    .selected_text(styles[self.s.sync_style.clamp(0, 2) as usize])
-                    .width(w)
-                    .show_ui(ui, |ui| {
-                        for (i, t) in styles.iter().enumerate() {
-                            ui.selectable_value(&mut self.s.sync_style, i as i32, *t);
-                        }
-                    });
-                kit::cap(ui, match self.s.sync_style.clamp(0, 2) {
-                0 => "Цвет каждой клавиши берётся из кадра GIF. Нужен USB.",
-                1 => "Волна цвета от экрана. Нужен USB.",
-                _ => "Выбранный эффект перекрашивается в главный цвет кадра. Работает и по радио.",
-            });
+                let names = ["Картинка", "Волна от экрана", "Один цвет"];
+                if let Some(i) = kit::segments(ui, &names, Some(self.s.sync_style.clamp(0, 2) as usize)) {
+                    self.s.sync_style = i as i32;
+                }
+                if self.s.sync_style != 2 && !ks.wired() {
+                    kit::cap(ui, "Нужен кабель. По радио работает только «Один цвет».");
+                }
                 if self.scr_frames.len() < 2 {
-                    kit::cap(ui, "Выберите GIF в разделе «Экран».");
+                    kit::cap(ui, "Выберите гифку на вкладке «Экранчик».");
                 }
             }
-
-            ui.add_space(8.);
-            kit::cap(ui, "Направление");
-            let dirs = [
-                "Вариант 1 (по умолчанию)",
-                "Вариант 2",
-                "Вариант 3",
-                "Вариант 4",
-            ];
-            let w = ui.available_width();
-            egui::ComboBox::from_id_salt("kb_dir")
-                .selected_text(dirs[self.s.direction.clamp(0, 3) as usize])
-                .width(w)
-                .show_ui(ui, |ui| {
-                    for (i, d) in dirs.iter().enumerate() {
-                        ui.selectable_value(&mut self.s.direction, i as i32, *d);
-                    }
-                });
-
-            ui.add_space(20.0);
-            let ready = ks.connected();
-            let demo_text = if self.demo.is_some() {
-                "Остановить"
-            } else {
-                "Перебрать эффекты"
+        });
+        ui.horizontal(|ui| {
+            let (icon, text) = match self.demo {
+                Some(_) => (Icon::Stop, "Остановить"),
+                None => (Icon::Play, "Показать эффекты"),
             };
-            if ui
-                .add_enabled(
-                    ready,
-                    egui::Button::new(demo_text).min_size(egui::vec2(104.0, 38.0)),
-                )
-                .on_hover_text("Показать по очереди эффекты с плавной волной, по 4 секунды каждый")
+            if kit::icon_button(ui, icon, text, ks.connected())
+                .on_hover_text("По очереди, по 4 секунды каждый")
                 .clicked()
             {
                 if self.demo.is_some() {
                     self.demo = None;
-                    self.msg = "Проверка остановлена.".into();
                 } else {
                     let now = std::time::Instant::now();
                     self.demo = Some((0, now.checked_sub(Duration::from_secs(10)).unwrap_or(now)));
                 }
             }
-            if ks.connected() && ui.small_button("Переподключить клавиатуру").clicked()
-            {
+            if ks.connected() && kit::icon_button(ui, Icon::Reload, "Переподключить", true).clicked() {
                 self.kb.reconnect();
             }
         });
-        if let Some(n) = &ks.note {
-            ui.add_space(8.0);
-            ui.add(
-                egui::Label::new(egui::RichText::new(n.clone()).size(12.5).color(theme::BAD))
-                    .wrap(),
-            );
-        }
+        kit::join(ui_parent, cols);
     }
 
     /// Смена эффекта в списке: «Радуга» сама у «Разноцветного» и «Спектра» (OnEffectChanged в C#).
@@ -1184,129 +1095,63 @@ impl App {
 
     /// «Раскраска» (KbdPaintPanel): схема, «в реальном времени», кисть, наборы, анимация.
     fn ui_paint(&mut self, ui: &mut egui::Ui, ks: &rigcontrol_core::kb_light::KbState) {
-        kit::card().inner_margin(egui::Margin::same(14.0)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
+        kit::block(ui, "", |ui| {
             let mirror = self.s.paint_mirror && ks.connected();
             self.painter.canvas(ui, &mut self.s, mirror);
-            ui.add_space(14.0);
-            ui.horizontal_top(|ui| {
-                kit::toggle(ui, &mut self.s.paint_mirror, "");
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Подсветка в реальном времени").font(kit::semibold(13.0)).color(theme::TEXT));
-                    kit::cap(ui, "На схеме — текущие цвета клавиатуры. Во время рисования показывается ваша раскраска.");
-                    if self.s.paint_mirror {
-                        if let Some(h) = KeyPainter::mirror_hint() {
-                            kit::cap(ui, h);
-                        }
-                    }
-                });
-            });
+            ui.add_space(16.0);
+            let hint = KeyPainter::mirror_hint().filter(|_| self.s.paint_mirror);
+            switch_row(
+                ui,
+                &mut self.s.paint_mirror,
+                "Показывать, что горит сейчас",
+                hint.unwrap_or("Пока рисуете, на схеме ваша раскраска."),
+            );
         });
-        ui.add_space(14.0);
-        // 14 — отступ между карточками, ещё по 10 egui добавляет сам с двух сторон.
-        let half = ((ui.available_width() - 34.0) / 2.0).max(300.0);
         let mut brush = self.painter.brush;
         let mut apply = false;
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(half);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    kit::h2(ui, "Кисть");
-                    kit::cap(ui, "ЛКМ — красить · Shift — стереть · ПКМ — пипетка");
-                    ui.add_space(10.0);
-                    ui.horizontal_top(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(150.0);
-                            rigcontrol_core::color_wheel::color_wheel(
-                                ui,
-                                "kb_paint_wheel",
-                                &mut brush,
-                                150.0,
-                            );
-                        });
-                        ui.add_space(16.0);
-                        ui.vertical(|ui| {
-                            swatches(ui, &mut brush);
-                            ui.add_space(6.0);
-                            hex_row(ui, "kb_paint_hex", &mut self.paint_text, &mut brush);
-                        });
-                    });
+        let mut cols = kit::split(ui, &[1., 1.]);
+        kit::block(&mut cols[0], "Кисть", |ui| {
+            ui.horizontal_top(|ui| {
+                rigcontrol_core::color_wheel::color_wheel(ui, "kb_paint_wheel", &mut brush, 150.0);
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    swatches(ui, &mut brush);
+                    hex_row(ui, "kb_paint_hex", &mut self.paint_text, &mut brush);
                 });
             });
-            ui.add_space(14.0);
-            ui.vertical(|ui| {
-                ui.set_width(half);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    kit::h2(ui, "Готовые раскраски");
-                    ui.add_space(10.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for (i, (name, _)) in keypaint::PRESETS.iter().enumerate() {
-                            if ui.button(*name).clicked() {
-                                self.painter.preset(i, &mut self.s);
-                            }
-                        }
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Залить всё").clicked() {
-                            self.painter.fill_all(&mut self.s);
-                        }
-                        if ui.button("Очистить").clicked() {
-                            self.painter.clear(&mut self.s);
-                        }
-                        if ui
-                            .add_enabled(self.painter.can_undo(), egui::Button::new("Отменить"))
-                            .clicked()
-                        {
-                            self.painter.undo(&mut self.s);
-                        }
-                    });
-                    ui.add_space(18.0);
-                    kit::h2(ui, "Анимация");
-                    ui.add_space(8.0);
-                    let w = ui.available_width();
-                    let anim = self
-                        .s
-                        .paint_anim
-                        .clamp(0, keypaint::ANIMATIONS.len() as i32 - 1);
-                    egui::ComboBox::from_id_salt("kb_paint_anim")
-                        .selected_text(keypaint::ANIMATIONS[anim as usize])
-                        .width(w)
-                        .show_ui(ui, |ui| {
-                            for (i, n) in keypaint::ANIMATIONS.iter().enumerate() {
-                                ui.selectable_value(&mut self.s.paint_anim, i as i32, *n);
-                            }
-                        });
-                    ui.add_space(10.0);
-                    kit::cap(ui, format!("Скорость: {}", self.s.paint_speed));
-                    let sw = ui.available_width();
-                    ui.spacing_mut().slider_width = sw;
-                    ui.add(egui::Slider::new(&mut self.s.paint_speed, 0..=5).show_value(false));
-                    kit::cap(ui, "Анимация — только по кабелю.");
-                    ui.add_space(14.0);
-                    ui.horizontal(|ui| {
-                        let b = kit::primary_button("Применить раскраску");
-                        if ui
-                            .add_enabled(ks.connected(), b)
-                            .on_hover_text("Включить на клавиатуре «Свою раскраску»")
-                            .clicked()
-                        {
-                            apply = true;
-                        }
-                        kit::cap(
-                            ui,
-                            format!(
-                                "Закрашено {} из {}",
-                                self.painter.count(),
-                                keypaint::KEYS.len()
-                            ),
-                        );
-                    });
-                });
+            ui.add_space(6.0);
+            kit::cap(ui, "Левая кнопка красит, с Shift стирает, правая берёт цвет с клавиши.");
+            ui.horizontal(|ui| {
+                if kit::icon_button(ui, Icon::Palette, "Залить всё", true).clicked() {
+                    self.painter.fill_all(&mut self.s);
+                }
+                if kit::icon_button(ui, Icon::Trash, "Очистить", true).clicked() {
+                    self.painter.clear(&mut self.s);
+                }
+                if kit::icon_button(ui, Icon::Undo, "", self.painter.can_undo())
+                    .on_hover_text("Отменить")
+                    .clicked()
+                {
+                    self.painter.undo(&mut self.s);
+                }
             });
         });
+        let side = &mut cols[1];
+        kit::block(side, "Готовые раскраски", |ui| {
+            let names: Vec<&str> = keypaint::PRESETS.iter().map(|p| p.0).collect();
+            if let Some(i) = kit::segments(ui, &names, None) {
+                self.painter.preset(i, &mut self.s);
+            }
+        });
+        kit::block(side, "Анимация, только по кабелю", |ui| {
+            let now = self.s.paint_anim.clamp(0, keypaint::ANIMATIONS.len() as i32 - 1) as usize;
+            if let Some(i) = kit::segments(ui, keypaint::ANIMATIONS, Some(now)) {
+                self.s.paint_anim = i as i32;
+            }
+            kit::slider(ui, "Скорость", &mut self.s.paint_speed, 0..=5, |v| format!("{v} из 5"));
+        });
+        apply |= kit::main_button(side, Icon::Keyboard, "Включить раскраску", ks.connected()).clicked();
+        kit::join(ui, cols);
         if brush != self.painter.brush {
             self.painter.set_brush(brush, &mut self.s);
         }
@@ -1343,7 +1188,7 @@ impl App {
     }
 
     /// «Экран» (левая колонка): предпросмотр 128×128, выбор файла, кадр, число кадров, заливка, часы.
-    fn ui_screen(&mut self, ui: &mut egui::Ui, ks: &rigcontrol_core::kb_light::KbState) {
+    fn ui_screen(&mut self, ui: &mut egui::Ui) {
         // Картинка экрана — при первом входе на страницу, а не при запуске программы.
         if !self.scr_loaded {
             self.scr_loaded = true;
@@ -1351,7 +1196,6 @@ impl App {
                 self.scr_load();
             }
         }
-        kit::section(ui, "Экранчик клавиатуры", "Перетащите в окно картинку или гифку");
         let dropped = ui
             .ctx()
             .input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()));
@@ -1362,17 +1206,17 @@ impl App {
 
         // Предпросмотр экрана клавиатуры.
         let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 176.0),
+            egui::vec2(ui.available_width(), 250.0),
             egui::Sense::hover(),
         );
-        let frame = egui::Rect::from_center_size(rect.center(), egui::vec2(176.0, 176.0));
+        let frame = egui::Rect::from_center_size(rect.center(), egui::vec2(250.0, 250.0));
         ui.painter().rect(
             frame,
             10.0,
             egui::Color32::BLACK,
             egui::Stroke::new(3.0_f32, theme::LINE),
         );
-        let img_rect = egui::Rect::from_center_size(frame.center(), egui::vec2(156.0, 156.0));
+        let img_rect = egui::Rect::from_center_size(frame.center(), egui::vec2(226.0, 226.0));
         if !self.scr_frames.is_empty() {
             let t = self.scr_t0.elapsed().as_millis() as u64;
             let idx = screen_upload::frame_at(&self.scr_frames, t).min(self.scr_frames.len() - 1);
@@ -1411,22 +1255,12 @@ impl App {
                 theme::MUTED,
             );
         }
-        ui.add_space(10.0);
+    }
+
+    fn ui_screen_controls(&mut self, ui: &mut egui::Ui, ks: &rigcontrol_core::kb_light::KbState) {
         let busy = self.scr_upload.as_ref().is_some_and(|u| u.running());
-        let w = ui.available_width();
-        ui.add_space(12.0);
-        if ui
-            .add_enabled(
-                !busy,
-                egui::Button::new(if self.scr_frames.is_empty() {
-                    "Выбрать изображение или GIF"
-                } else {
-                    "Заменить изображение"
-                })
-                .min_size(egui::vec2(w, 34.0)),
-            )
-            .clicked()
-        {
+        kit::cap(ui, "Можно просто перетащить файл в окно.");
+        if kit::icon_button(ui, Icon::Image, "Выбрать файл", !busy).clicked() {
             if let Some(p) = rfd::FileDialog::new()
                 .add_filter(
                     "Картинки и гифки",
@@ -1439,58 +1273,31 @@ impl App {
             }
         }
 
+        if !self.scr_path.is_empty() {
+            kit::cap(ui, file_name(&self.scr_path));
+        }
         if !self.scr_frames.is_empty() {
-            ui.collapsing("Кадрирование и анимация", |ui| {
-                let mut reload = false;
-                kit::cap(ui, "Кадр");
-                ui.add_enabled_ui(!busy, |ui| {
-                    egui::ComboBox::from_id_salt("kb_fit")
-                        .selected_text(if self.s.crop {
-                            "Обрезать по краям"
-                        } else {
-                            "Вписать целиком"
-                        })
-                        .width(w)
-                        .show_ui(ui, |ui| {
-                            reload |= ui
-                                .selectable_value(&mut self.s.crop, true, "Обрезать по краям")
-                                .changed();
-                            reload |= ui
-                                .selectable_value(&mut self.s.crop, false, "Вписать целиком")
-                                .changed();
-                        });
-                });
-                ui.add_space(12.0);
-                if self.scr_frames.len() > 1 || self.s.max_frames != 0 {
-                    kit::cap(ui, "Кадров в GIF");
-                    let counts = [
-                        (0, "Все"),
-                        (60, "не больше 60"),
-                        (40, "не больше 40"),
-                        (20, "не больше 20"),
-                        (10, "не больше 10"),
-                    ];
-                    let cur = counts
-                        .iter()
-                        .find(|c| c.0 == self.s.max_frames)
-                        .map(|c| c.1)
-                        .unwrap_or("Все");
-                    ui.add_enabled_ui(!busy, |ui| {
-                        egui::ComboBox::from_id_salt("kb_frames")
-                            .selected_text(cur)
-                            .width(w)
-                            .show_ui(ui, |ui| {
-                                for (v, t) in counts {
-                                    reload |=
-                                        ui.selectable_value(&mut self.s.max_frames, v, t).changed();
-                                }
-                            });
-                    });
+            let mut reload = false;
+            ui.add_space(6.0);
+            ui.add_enabled_ui(!busy, |ui| {
+                if let Some(i) = kit::segments(ui, &["Заполнить экран", "Вписать целиком"], Some(usize::from(!self.s.crop))) {
+                    reload |= self.s.crop != (i == 0);
+                    self.s.crop = i == 0;
                 }
-                if reload {
-                    self.scr_load();
+                if self.scr_frames.len() > 1 || self.s.max_frames != 0 {
+                    ui.add_space(6.0);
+                    kit::cap(ui, "Кадров в гифке, не больше");
+                    let counts = [0, 60, 40, 20, 10];
+                    let at = counts.iter().position(|c| *c == self.s.max_frames);
+                    if let Some(i) = kit::segments(ui, &["Все", "60", "40", "20", "10"], at) {
+                        reload |= self.s.max_frames != counts[i];
+                        self.s.max_frames = counts[i];
+                    }
                 }
             });
+            if reload {
+                self.scr_load();
+            }
         }
 
         // Заливка и итог (UploadProgress).
@@ -1522,14 +1329,7 @@ impl App {
         }
         ui.add_space(14.0);
         let can_upload = !busy && ks.wired() && !self.scr_frames.is_empty();
-        let upload = egui::Button::new(
-            egui::RichText::new("Отправить на экран")
-                .font(kit::semibold(14.0))
-                .color(egui::Color32::BLACK),
-        )
-        .fill(theme::TEXT)
-        .min_size(egui::vec2(w, 40.0));
-        if can_upload && ui.add(upload).clicked() {
+        if kit::main_button(ui, Icon::Upload, "Отправить на экранчик", can_upload).clicked() {
             self.scr_reported = false;
             // Как OnUpload в C#: поток подсветки стоит, пока идёт заливка (один канал USB на двоих).
             self.kb.pause_for_upload();
@@ -1539,10 +1339,9 @@ impl App {
             ));
         }
         if !ks.wired() {
-            kit::cap(ui, "Для загрузки на экран подключите USB.");
+            kit::cap(ui, "Картинка заливается только по кабелю.");
         }
-        if !busy && ks.connected() && ui.link("Синхронизировать часы").clicked()
-        {
+        if kit::icon_button(ui, Icon::Clock, "Сверить часы", !busy && ks.connected()).clicked() {
             self.kb.sync_time();
         }
     }
@@ -1575,229 +1374,115 @@ impl App {
                 .render(&argb_config(&self.s, m), time, temp, &mut frame);
         }
 
-        // ── «Сейчас горит»: СЖО целиком ──
-        kit::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let status = self.svc_status("ARGB").unwrap_or_default();
-            let mode_name = ARGB_MODES
-                .iter()
-                .find(|m| m.0 == self.s.argb_mode)
-                .map(|m| m.1)
-                .unwrap_or("?");
-            ui.horizontal(|ui| {
-                kit::h2(ui, "Режим подсветки");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let ok =
-                        managed.is_some() && !status.is_empty() && !status.starts_with("нет связи");
-                    let line = if managed.is_none() {
-                        "Не управляется: подсветкой занимается плата или Armoury Crate".to_string()
-                    } else if status.is_empty() {
-                        "Ищу контроллер AURA…".to_string()
-                    } else {
-                        if ok {
-                            "ASUS AURA подключена".to_owned()
-                        } else {
-                            kit::ellipsize(&status, 44)
-                        }
-                    };
-                    if !ok
-                        && managed.is_some()
-                        && ui
-                            .button("Найти заново")
-                            .on_hover_text("Переподключиться к контроллеру ASUS Aura")
-                            .clicked()
-                    {
+        let status = self.svc_status("ARGB").unwrap_or_default();
+        kit::block(ui, "", |ui| {
+            let w = ui.available_width();
+            let size = egui::vec2(w, (w * 0.22).clamp(150.0, 210.0));
+            let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let lit = managed.is_some().then_some(frame.as_slice());
+            self.led_art.paint(ui, area, Art::Cooler, lit, leds, fans, bri, None);
+        });
+        if managed.is_some() && status.starts_with("нет связи") {
+            kit::block(ui, "", |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Контроллер ASUS Aura не отвечает.").on_hover_text(&status);
+                    if kit::icon_button(ui, Icon::Reload, "Найти", true).clicked() {
                         self.restart(false);
                     }
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new(line).size(12.5).color(theme::MUTED))
-                        .on_hover_text(&status);
-                    let (dot, _) =
-                        ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
-                    kit::status_dot(ui.painter(), dot.center(), 4.0, ok);
                 });
             });
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for &(v, name) in ARGB_MODES {
-                    if pill(ui, name, self.s.argb_mode == v)
-                        .on_hover_text(argb_hint(v))
-                        .clicked()
-                    {
-                        self.s.argb_mode = v;
-                    }
+        }
+        let mode = self.s.argb_mode;
+        let board = self.s.argb_board_effect;
+        let palette = mode == 5 && !self.s.argb_rainbow;
+        let mut cols = kit::split(ui, &[1.15, 1.]);
+        {
+            let ui = &mut cols[0];
+            kit::block(ui, "Режим", |ui| {
+                let names: Vec<&str> = ARGB_MODES.iter().map(|m| m.1).collect();
+                let at = ARGB_MODES.iter().position(|m| m.0 == mode);
+                if let Some(i) = kit::segments(ui, &names, at) {
+                    self.s.argb_mode = ARGB_MODES[i].0;
                 }
+                let long = argb_mode_hint(mode);
+                kit::cap(ui, if long.is_empty() { argb_hint(mode) } else { long });
             });
-            ui.add_space(4.0);
-            kit::cap(ui, format!("{mode_name}: {}", argb_hint(self.s.argb_mode)));
-            ui.add_space(8.0);
-            let w = ui.available_width();
-            let (area, _) = ui.allocate_exact_size(
-                egui::vec2(w, (w * 0.26).clamp(164.0, 236.0)),
-                egui::Sense::hover(),
-            );
-            let lit = if managed.is_some() {
-                Some(frame.as_slice())
-            } else {
-                None
-            };
-            self.led_art
-                .paint(ui, area, Art::Cooler, lit, leds, fans, bri, None);
-        });
-        ui.add_space(10.);
-        kit::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.collapsing("Служба ASUS и подключение", |ui| {
-            if managed.is_some() && ui.button("Найти контроллер заново").clicked()
-            {
-                self.restart(false);
+            if mode > 1 {
+                kit::block(ui, "Свет", |ui| {
+                    kit::slider(ui, "Яркость", &mut self.s.argb_brightness, 0..=100, |v| format!("{v} %"));
+                    if !board && matches!(mode, 3..=6) {
+                        kit::slider(ui, "Скорость", &mut self.s.argb_speed, 1..=5, |v| format!("{v} из 5"));
+                    }
+                    if mode == 5 {
+                        switch_row(ui, &mut self.s.argb_rainbow, "Радуга", "");
+                    }
+                    if mode == 7 {
+                        let t = cpu_temp.map_or("нет датчика".into(), |t| format!("{t:.0} °C"));
+                        kit::cap(ui, format!("Процессор сейчас: {t}"));
+                    }
+                    if mode == 8 {
+                        switch_row(
+                            ui,
+                            &mut self.s.argb_reverse,
+                            "Развернуть направление",
+                            "Если свет на вентиляторах бежит навстречу клавиатуре.",
+                        );
+                    }
+                });
+            }
+            if matches!(mode, 2 | 3 | 6) || palette {
+                kit::block(ui, "Цвет", |ui| {
+                    ui.horizontal(|ui| {
+                        let n = if palette { 3 } else { 1 };
+                        for (k, color) in self.argb_colors.iter_mut().enumerate().take(n) {
+                            rigcontrol_core::color_wheel::wheel_button(ui, ("argb", k), color);
+                        }
+                    });
+                    swatches(ui, &mut self.argb_colors[0]);
+                });
+            }
+            if mode == 8 {
+                kit::block(ui, "Подогнать скорость под клавиатуру", |ui| self.ui_effect_rate(ui));
+            }
+        }
+        {
+            let ui = &mut cols[1];
+            if mode != 0 {
+                kit::block(ui, "Вентиляторы", |ui| {
+                    kit::cap(ui, "Сколько в цепочке");
+                    let at = (self.s.argb_fans - 1).max(0) as usize;
+                    if let Some(i) = kit::segments(ui, &["1", "2", "3", "4", "5", "6"], Some(at)) {
+                        self.s.argb_fans = i as i32 + 1;
+                    }
+                    let max = rigcontrol_core::argb::MAX_LEDS as i32;
+                    kit::slider(ui, "Светодиодов", &mut self.s.argb_leds, 1..=max, |v| v.to_string());
+                    kit::cap(ui, "Разъём на плате");
+                    // Сколько разъёмов у платы — по ответу контроллера (пока не нашли — три, как у AURA).
+                    let headers = self
+                        .svc_status("ARGB·разъёмы")
+                        .and_then(|x| x.parse::<usize>().ok())
+                        .unwrap_or(3)
+                        .clamp(1, 8);
+                    let mut names = vec!["Все".to_string()];
+                    names.extend((1..=headers).map(|v| format!("ARGB {v}")));
+                    if let Some(i) = kit::segments(ui, &names, Some(self.s.argb_target.max(0) as usize)) {
+                        self.s.argb_target = i as i32;
+                    }
+                });
+                kit::block(ui, "Кто рисует свет", |ui| {
+                    if let Some(i) = kit::segments(ui, &["RigControl", "Сама плата"], Some(usize::from(board))) {
+                        self.s.argb_board_effect = i == 1;
+                    }
+                    kit::cap(ui, if board {
+                        "Свет горит и без программы, но эффекты только простые: цвет, дыхание, радуга."
+                    } else {
+                        "Работают все эффекты, пока программа запущена."
+                    });
+                });
             }
             self.ui_armoury(ui);
-            });
-        });
-        ui.add_space(12.);
-        // ── Настройки режима ──
-        let mode = self.s.argb_mode;
-        if mode == 0 {
-            return;
         }
-        let board = self.s.argb_board_effect;
-        let uses_color = matches!(mode, 2 | 3 | 5 | 6);
-        let uses_speed = !board && matches!(mode, 3..=6);
-        let hint = argb_mode_hint(mode);
-        if !hint.is_empty() {
-            kit::cap(ui, hint);
-            ui.add_space(12.0);
-        }
-        let total = ui.available_width();
-        let left_w = ((total - 18.0) / 2.0).max(300.0);
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(left_w);
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    kit::h2(ui, "Настройки режима");
-                    ui.add_space(10.0);
-                    if mode == 5 {
-                        kit::toggle(ui, &mut self.s.argb_rainbow, "Радуга")
-                            .on_hover_text("Выключите — волна пойдёт тремя своими цветами, они плавно смешаются без тёмных провалов.");
-                        ui.add_space(8.0);
-                    }
-                    let palette = mode == 5 && !self.s.argb_rainbow;
-                    if uses_color && !(mode == 5 && self.s.argb_rainbow) {
-                        kit::cap(ui, if palette { "Цвета волны" } else { "Цвет" });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            let n = if palette { 3 } else { 1 };
-                            for (k, color) in self.argb_colors.iter_mut().enumerate().take(n) {
-                                rigcontrol_core::color_wheel::wheel_button(ui, ("argb", k), color);
-                                ui.add_space(6.0);
-                            }
-                        });
-                        ui.add_space(6.0);
-                        swatches(ui, &mut self.argb_colors[0]);
-                        if palette {
-                            kit::cap(ui, "Палитра меняет первый цвет; второй и третий — кругом.");
-                        }
-                        ui.add_space(12.0);
-                    }
-                    if mode != 1 {
-                        ui.spacing_mut().slider_width = ui.available_width();
-                        let b = self.s.argb_brightness;
-                        kit::cap(ui, if b == 0 { "Яркость: выключено".to_string() } else { format!("Яркость: {b} %") });
-                        ui.add(egui::Slider::new(&mut self.s.argb_brightness, 0..=100).show_value(false));
-                        ui.add_space(10.0);
-                    }
-                    if uses_speed {
-                        kit::cap(ui, "Скорость");
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            for v in 1..=5 {
-                                if pill(ui, &v.to_string(), self.s.argb_speed == v).clicked() {
-                                    self.s.argb_speed = v;
-                                }
-                            }
-                        });
-                        ui.add_space(10.0);
-                    }
-                    match mode {
-                        1 => kit::cap(ui, "Все светодиоды погашены."),
-                        7 => {
-                            let t = cpu_temp.map(|t| format!("{t:.0} °C")).unwrap_or_else(|| "нет датчика".into());
-                            kit::cap(ui, format!("CPU сейчас: {t}."))
-                        }
-                        8 => kit::cap(ui, "Цвета и скорость берутся у эффекта клавиатуры."),
-                        _ => ui.label(""),
-                    };
-                });
-            });
-            ui.add_space(18.0);
-            ui.vertical(|ui| {
-                // 18 — отступ между карточками, ещё по 10 egui добавляет сам с двух сторон.
-                ui.set_width((total - left_w - 38.0).max(260.0));
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.collapsing("Настроить разъёмы ARGB", |ui|{
-                    ui.add_space(10.0);
-                    kit::cap(ui, "Способ");
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        if pill(ui, "Программа", !self.s.argb_board_effect).clicked() {
-                            self.s.argb_board_effect = false;
-                        }
-                        if pill(ui, "Эффект платы", self.s.argb_board_effect).clicked() {
-                            self.s.argb_board_effect = true;
-                        }
-                    });
-                    kit::cap(ui, if self.s.argb_board_effect {
-                        "Эффект крутит сам контроллер платы — работает и после выхода из программы, но только простые: цвет, дыхание, смена цветов, радуга. Скорость не настраивается."
-                    } else {
-                        "Каждый кадр рисует программа (до 80 в секунду): работают все эффекты, пока RigControl запущена."
-                    });
-                    ui.add_space(10.0);
-                    kit::cap(ui, "Вентиляторов в цепочке");
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        for v in 1..=6 {
-                            if pill(ui, &v.to_string(), self.s.argb_fans == v).clicked() {
-                                self.s.argb_fans = v;
-                            }
-                        }
-                    });
-                    ui.add_space(10.0);
-                    kit::cap(ui, format!("Светодиодов на разъёме: {}", self.s.argb_leds));
-                    ui.add(egui::Slider::new(&mut self.s.argb_leds, 1..=rigcontrol_core::argb::MAX_LEDS as i32).show_value(false));
-                    ui.add_space(10.0);
-                    kit::cap(ui, "Разъём ARGB на плате");
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        // Сколько разъёмов у платы — по ответу контроллера (пока не нашли — три, как у AURA).
-                        let headers = self.svc_status("ARGB·разъёмы").and_then(|x| x.parse::<i32>().ok()).unwrap_or(3).clamp(1, 8);
-                        for v in 0..=headers {
-                            let t = if v == 0 { "Все".to_string() } else { format!("ARGB {v}") };
-                            if pill(ui, &t, self.s.argb_target == v).clicked() {
-                                self.s.argb_target = v;
-                            }
-                        }
-                    });
-                });
-            });
-        });
-        });
-        if mode == 8 {
-            ui.add_space(16.0);
-            kit::card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.collapsing("Точная настройка скорости", |ui| {
-                    self.ui_effect_rate(ui)
-                });
-            });
-        }
+        kit::join(ui, cols);
     }
 
     // Обрабатываем ответ и после перехода на другую вкладку.
@@ -1867,13 +1552,15 @@ impl App {
         use rigcontrol_core::service::argb_mode_from_settings;
         let managed = argb_mode_from_settings(self.s.argb_mode).is_some();
         let busy = self.armoury_op.is_some();
-        kit::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            kit::h2(ui, "ASUS Aura Sync");
+        kit::block(ui, "Служба подсветки ASUS", |ui| {
             ui.add_enabled_ui(!busy, |ui| {
-                kit::toggle(ui, &mut self.s.auto_stop_aura, "Автоматически останавливать LightingService");
+                switch_row(
+                    ui,
+                    &mut self.s.auto_stop_aura,
+                    "Останавливать самой",
+                    "Иначе служба ASUS перебивает подсветку. Её автозапуск в Windows не меняется.",
+                );
             });
-            kit::cap(ui, "Когда RigControl управляет подсветкой AURA, он останавливает службу подсветки ASUS. Тип запуска Windows сохраняется.");
             let state = match &self.armoury_state {
                 Some(Ok(state)) => *state,
                 Some(Err(e)) => { ui.colored_label(kit::BAD, e); return; }
@@ -1902,23 +1589,19 @@ impl App {
                 }
             });
             if auto {
-                if let Some(text) = self.svc_status("LightingService").filter(|s| !s.is_empty()) {
-                    ui.colored_label(if text.starts_with("Не удалось") { kit::BAD } else { kit::GOOD }, text);
+                if let Some(text) = self.svc_status("LightingService").filter(|s| s.starts_with("Не удалось")) {
+                    ui.colored_label(kit::BAD, text);
                 }
-            } else if !managed {
-                kit::cap(ui, "Режим «Не управлять» оставляет службу ASUS без изменений.");
             }
         });
-        ui.add_space(16.0);
     }
 
     /// Подгонка скорости: вентиляторы повторяют эффект прошивки клавиатуры и должны идти в такт.
     /// Как в C# (MainWindow.Argb.cs): ручной множитель или замер «старт → круг → … → готово».
     fn ui_effect_rate(&mut self, ui: &mut egui::Ui) {
         use rigcontrol_core::light_mirror as lm;
-        ui.label(egui::RichText::new("Скорость эффекта клавиатуры на вентиляторах").strong());
         let Some((mode, speed)) = lm::active_effect() else {
-            ui.label("На клавиатуре сейчас не встроенный эффект (или программа его ещё не выставляла) — подгонять нечего.");
+            kit::cap(ui, "Нужно, только когда на клавиатуре горит встроенный эффект. Сейчас подгонять нечего.");
             self.cal_start = None;
             return;
         };
@@ -1945,7 +1628,7 @@ impl App {
             ui.label("Этот эффект не повторяется сам — замерять нечего.");
             return;
         }
-        ui.label("Замер: нажмите «Старт», когда на клавиатуре начинается круг («Спектр» — когда она синяя), «Круг» — на каждом повторе, потом «Готово».");
+        kit::cap(ui, "Замер: нажмите «Старт», когда на клавиатуре начинается круг («Спектр» — когда она синяя), «Круг» — на каждом повторе, потом «Готово».");
         ui.horizontal(|ui| match self.cal_start {
             None => {
                 if ui.button("Старт").clicked() {
@@ -2094,79 +1777,29 @@ impl App {
         });
         ui.add_space(14.0);
 
-        // ── Режим ──
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            if pill(ui, "Редактор экрана", self.s.cooler_mode != 1).clicked() {
-                self.s.cooler_mode = 0;
-            }
-            if pill(ui, "Картинка или гифка", self.s.cooler_mode == 1).clicked() {
-                self.s.cooler_mode = 1;
-            }
-        });
-        ui.add_space(14.0);
-
-        let total = ui.available_width();
-        let side = 330.0_f32.min(total * 0.42);
-        let gap = 16.0;
-        let main = (total - side - gap).max(320.0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            ui.vertical(|ui| {
-                ui.set_width(main);
-                kit::card()
-                    .inner_margin(egui::Margin::same(18.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        if self.s.cooler_mode == 1 {
-                            self.ui_pump_image(ui);
-                        } else {
-                            kit::h2(ui, "Редактор экрана");
-                            ui.add_space(6.0);
-                            self.editor.show(ui, &mut self.s);
-                        }
-                    });
+        let picture = self.s.cooler_mode == 1;
+        if let Some(i) = kit::segments(ui, &["Часы и датчики", "Картинка или гифка"], Some(usize::from(picture))) {
+            self.s.cooler_mode = i as i32;
+        }
+        ui.add_space(10.0);
+        let mut cols = kit::split(ui, &[1.6, 1.]);
+        if picture {
+            kit::block(&mut cols[0], "Что показывать", |ui| self.ui_pump_image(ui));
+        } else {
+            kit::block(&mut cols[0], "Экран", |ui| {
+                self.editor.show(ui, &mut self.s);
             });
-            ui.vertical(|ui| {
-                ui.set_width(side);
-                if self.s.cooler_mode != 1 {
-                    kit::card()
-                        .inner_margin(egui::Margin::same(16.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            kit::h2(ui, "Темы");
-                            ui.add_space(6.0);
-                            self.ui_pump_themes(ui);
-                        });
-                    ui.add_space(12.0);
-                    kit::card()
-                        .inner_margin(egui::Margin::same(16.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            kit::h2(ui, "Фон");
-                            ui.add_space(6.0);
-                            self.ui_pump_background(ui);
-                        });
-                    ui.add_space(12.0);
-                }
-                kit::card()
-                    .inner_margin(egui::Margin::same(16.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.collapsing("Частота и поворот экрана", |ui| {
-                            self.ui_pump_output(ui, &diag)
-                        });
-                    });
-            });
-        });
+            kit::block(&mut cols[1], "Темы", |ui| self.ui_pump_themes(ui));
+            kit::block(&mut cols[1], "Фон", |ui| self.ui_pump_background(ui));
+        }
+        kit::block(&mut cols[1], "Вывод", |ui| self.ui_pump_output(ui, &diag));
+        kit::join(ui, cols);
     }
 
     /// Режим «Картинка или гифка»: выбор файла и предпросмотр (кадры идут как на помпе).
     fn ui_pump_image(&mut self, ui: &mut egui::Ui) {
-        kit::h2(ui, "Картинка или гифка");
-        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Выбрать картинку или гифку…").clicked() {
+            if kit::icon_button(ui, Icon::Image, "Выбрать файл", true).clicked() {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter(
                         "Картинки и гифки",
@@ -2181,9 +1814,9 @@ impl App {
                 self.s.cooler_image.as_deref().unwrap_or(""),
             )));
         });
-        kit::toggle(ui, &mut self.s.crop,
-            "Обрезать под экран (иначе — вписать с полями)",
-        );
+        if let Some(i) = kit::segments(ui, &["Заполнить экран", "Вписать целиком"], Some(usize::from(!self.s.crop))) {
+            self.s.crop = i == 0;
+        }
         ui.add_space(8.0);
         let path = self.s.cooler_image.clone().unwrap_or_default();
         if path.trim().is_empty() {
@@ -2192,7 +1825,8 @@ impl App {
             ));
             return;
         }
-        let key = format!("{path}|{}", self.s.crop);
+        let (pw, ph) = rigcontrol_core::service::scene_size(self.s.cooler_size, self.s.cooler_rotation);
+        let key = format!("{path}|{}|{pw}x{ph}", self.s.crop);
         if self
             .pump_preview
             .as_ref()
@@ -2200,7 +1834,7 @@ impl App {
             .unwrap_or(true)
         {
             let frames =
-                cooler::load_image(std::path::Path::new(&path), 320, 240, 0, self.s.crop, 60)
+                cooler::load_image(std::path::Path::new(&path), pw, ph, 0, self.s.crop, 60)
                     .unwrap_or_default();
             let ctx = ui.ctx().clone();
             let tex: Vec<(egui::TextureHandle, u64)> = frames
@@ -2240,9 +1874,11 @@ impl App {
             }
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
-        let w = ui.available_width().min(640.0);
-        let size = egui::vec2(w, w * 0.75);
-        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let (pw, ph) = rigcontrol_core::service::scene_size(self.s.cooler_size, self.s.cooler_rotation);
+        let k = (ui.available_width() / pw as f32).min(300.0 / ph as f32);
+        let line = egui::vec2(ui.available_width(), ph as f32 * k);
+        let (line, _) = ui.allocate_exact_size(line, egui::Sense::hover());
+        let rect = egui::Rect::from_center_size(line.center(), egui::vec2(pw as f32 * k, ph as f32 * k));
         egui::Image::from_texture(egui::load::SizedTexture::from_handle(&tex[idx].0))
             .rounding(10.0)
             .paint_at(ui, rect);
@@ -2271,7 +1907,7 @@ impl App {
                 for (n, t) in themes.iter().enumerate() {
                     let thumb = self.theme_thumb(ui.ctx(), t.image);
                     let (rect, resp) =
-                        ui.allocate_exact_size(egui::vec2(w, 54.0), egui::Sense::click());
+                        ui.allocate_exact_size(egui::vec2(w, (w * 0.62).round()), egui::Sense::click());
                     let hover =
                         ui.ctx()
                             .animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.15);
@@ -2318,7 +1954,7 @@ impl App {
                     );
                     let sel = t.name.eq_ignore_ascii_case(&current);
                     let stroke = if sel {
-                        egui::Stroke::new(2.0_f32, theme::TEXT)
+                        egui::Stroke::new(2.0_f32, theme::ACCENT)
                     } else {
                         egui::Stroke::new(
                             1.0_f32,
@@ -2343,7 +1979,7 @@ impl App {
         ui.add_space(4.0);
         kit::cap(
             ui,
-            "Тема меняет раскладку и фон целиком; потом всё можно поправить руками.",
+            "Тема меняет фон и надписи. Потом всё можно поправить.",
         );
     }
 
@@ -2361,13 +1997,13 @@ impl App {
             .and_then(|b| image::load_from_memory(b).ok())
             .map(|img| {
                 let img = img
-                    .resize_to_fill(176, 54, image::imageops::FilterType::Triangle)
+                    .resize_to_fill(320, 198, image::imageops::FilterType::Triangle)
                     .to_rgba8();
                 let c = egui::ColorImage::from_rgba_unmultiplied(
                     [img.width() as usize, img.height() as usize],
                     img.as_raw(),
                 );
-                ctx.load_texture(format!("theme_{name}"), c, egui::TextureOptions::LINEAR)
+                ctx.load_texture(format!("theme_{name}"), c, wallpaper::SMOOTH)
             });
         self.theme_thumbs.insert(name, tex.clone());
         tex
@@ -2422,7 +2058,7 @@ impl App {
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Выбрать картинку…").clicked() {
+            if kit::icon_button(ui, Icon::Image, "Своя картинка", true).clicked() {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter(
                         "Картинки и гифки",
@@ -2433,41 +2069,27 @@ impl App {
                     self.s.cooler_background = Some(p.display().to_string());
                 }
             }
-            if ui
-                .add_enabled(bg.is_some(), egui::Button::new("Сброс"))
-                .on_hover_text("Убрать картинку — останется градиент")
+            if kit::icon_button(ui, Icon::Trash, "", bg.is_some())
+                .on_hover_text("Убрать картинку, останется плавный переход цветов")
                 .clicked()
             {
                 self.s.cooler_background = None;
             }
         });
         ui.add_space(8.0);
-        ui.label(muted_text(format!(
-            "Яркость фона: {}%",
-            self.s.cooler_brightness
-        )));
-        ui.add(egui::Slider::new(&mut self.s.cooler_brightness, 0..=100).show_value(false));
+        kit::slider(ui, "Яркость", &mut self.s.cooler_brightness, 0..=100, |v| format!("{v} %"));
     }
 
     /// «Вывод на экран»: частота, поворот, размер экрана, диагностика.
     fn ui_pump_output(&mut self, ui: &mut egui::Ui, diag: &str) {
         self.s.cooler_fps = self.s.cooler_fps.clamp(1, 10);
-        ui.label(muted_text(format!(
-            "Частота: до {} кадр/с",
-            self.s.cooler_fps
-        )));
-        ui.add(egui::Slider::new(&mut self.s.cooler_fps, 1..=10).show_value(false));
-        ui.add_space(8.0);
+        kit::slider(ui, "Частота", &mut self.s.cooler_fps, 1..=10, |v| format!("{v} кадр/с"));
         ui.label(muted_text("Поворот"));
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for r in [0, 90, 180, 270] {
-                if pill(ui, &format!("{r}°"), self.s.cooler_rotation == r).clicked() {
-                    self.s.cooler_rotation = r;
-                }
-            }
-        });
-        ui.add_space(8.0);
+        let turns = [0, 90, 180, 270];
+        let at = turns.iter().position(|r| *r == self.s.cooler_rotation);
+        if let Some(i) = kit::segments(ui, &["0°", "90°", "180°", "270°"], at) {
+            self.s.cooler_rotation = turns[i];
+        }
         ui.label(muted_text("Размер экрана"));
         const SIZES: [&str; 5] = [
             "Авто (по ответу помпы)",
@@ -2487,7 +2109,7 @@ impl App {
             });
         self.s.cooler_size = size as i32;
         ui.add_space(10.0);
-        kit::toggle(ui, &mut self.pump_diag, "Показать диагностику");
+        switch_row(ui, &mut self.pump_diag, "Показать диагностику", "");
         if self.pump_diag {
             ui.add_space(4.0);
             let text = if diag.is_empty() {
@@ -2520,40 +2142,53 @@ impl App {
         }
     }
 
-    /// «Настройки» — порт PageSettings из MainWindow.xaml.
+    /// «Настройки»: вид окна, работа в фоне и логи.
     fn ui_app(&mut self, ui: &mut egui::Ui) {
-        let gap = 16.0;
-        ui.spacing_mut().item_spacing.x = gap;
-        ui.columns(2, |cols| {
-            let ui = &mut cols[0];
-            left_card(ui, |ui| {
-                kit::section(ui, "Внешний вид", "Фон и анимация окна");
-                self.app_look(ui);
-            });
-            ui.add_space(8.0);
-            left_card(ui, |ui| {
-                kit::section(ui, "Файлы", "Здесь лежат настройки и журналы — пригодятся, если что-то сломалось");
-                if ui
-                    .button("Открыть папку")
-                    .on_hover_text(settings::file_path().display().to_string())
-                    .clicked()
-                {
-                    let _ = std::process::Command::new("explorer")
-                        .arg(settings::app_dir())
-                        .spawn();
+        let mut cols = kit::split(ui, &[1., 1.]);
+        kit::block(&mut cols[0], "Внешний вид", |ui| self.app_look(ui));
+        kit::block(&mut cols[0], "Если что-то сломалось", |ui| {
+            kit::cap(ui, "Соберёт в один zip настройки, ошибки и последние 10 минут вентиляторов и подсветки. Этот файл можно просто скинуть.");
+            ui.add_space(4.);
+            ui.horizontal_wrapped(|ui| {
+                if kit::main_button(ui, Icon::Bug, "Собрать логи", true).clicked() {
+                    self.collect_logs();
+                }
+                if kit::icon_button(ui, Icon::Folder, "Папка настроек", true).clicked() {
+                    let _ = std::process::Command::new("explorer").arg(settings::app_dir()).spawn();
                 }
             });
-            let ui = &mut cols[1];
-            left_card(ui, |ui| {
-                kit::section(ui, "Запуск и работа в фоне", "Что делает программа без открытого окна");
-                self.app_start(ui);
-            });
-            ui.add_space(8.0);
-            left_card(ui, |ui| {
-                kit::section(ui, concat!("RigControl ", env!("CARGO_PKG_VERSION")), &memory::label());
-                kit::cap(ui, "Клавиатура, мышь, микрофон, помпа, вентиляторы и подсветка в одном окне, без родных программ.");
-            });
         });
+        kit::block(&mut cols[1], "Запуск и фон", |ui| self.app_start(ui));
+        kit::block(&mut cols[1], "О программе", |ui| {
+            kit::h2(ui, concat!("RigControl ", env!("CARGO_PKG_VERSION")));
+            kit::cap(ui, memory::label());
+        });
+        kit::join(ui, cols);
+    }
+
+    /// Архив — в «Загрузки», сразу выделенным в проводнике.
+    fn collect_logs(&mut self) {
+        let mut status = self.svc.as_ref().map(|s| s.status()).unwrap_or_default();
+        let link = match self.kb.state().link {
+            Some(Ok(how)) => how,
+            Some(Err(e)) => format!("не найдена: {e}"),
+            None => "ещё ищу".into(),
+        };
+        status.push(("Клавиатура".into(), link));
+        status.push(("Мышь".into(), self.mouse.info.clone()));
+        status.push(("Вентиляторы".into(), self.fans.state().summary()));
+        status.push(("Микрофон".into(), self.maono.model.unwrap_or("не найден").into()));
+        let dir = std::env::var_os("USERPROFILE")
+            .map(|h| std::path::PathBuf::from(h).join("Downloads"))
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(settings::app_dir);
+        self.msg = match rigcontrol_core::diag::collect(&dir, &status) {
+            Ok(path) => {
+                let _ = std::process::Command::new("explorer").arg("/select,").arg(&path).spawn();
+                format!("Готово: {}", path.display())
+            }
+            Err(e) => format!("Не получилось собрать логи: {e}"),
+        };
     }
 
     fn app_look(&mut self, ui: &mut egui::Ui) {
@@ -2562,7 +2197,7 @@ impl App {
         }
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Выбрать фон…").clicked() {
+            if kit::icon_button(ui, Icon::Image, "Выбрать фон", true).clicked() {
                 if let Some(p) = rfd::FileDialog::new()
                     .add_filter("Картинки", PICTURES)
                     .pick_file()
@@ -2570,7 +2205,7 @@ impl App {
                     self.s.wallpaper = Some(p.display().to_string());
                 }
             }
-            if self.s.wallpaper.is_some() && ui.button("Вернуть Шоколу").clicked() {
+            if self.s.wallpaper.is_some() && kit::icon_button(ui, Icon::Undo, "Вернуть Шоколу", true).clicked() {
                 self.s.wallpaper = None;
             }
             if let Some(p) = &self.s.wallpaper {
@@ -2634,9 +2269,6 @@ impl App {
         let st = self.fans.state();
         let dt = ui.input(|i| i.stable_dt.min(0.1));
         let mut save = false;
-        // Щелчок по плитке в этом кадре — окошко настроек не закрываем как «щелчок мимо».
-        let mut clicked_tile = false;
-
         let spinning = |f: &Fan| f.rpm.map(|r| r > 50.0).unwrap_or(false);
         let active: Vec<Fan> = st.fans.iter().filter(|f| spinning(f)).cloned().collect();
         let idle: Vec<Fan> = st.fans.iter().filter(|f| !spinning(f)).cloned().collect();
@@ -2682,143 +2314,40 @@ impl App {
         });
         ui.add_space(16.0);
 
-        // ── Режим для всех ──
-        kit::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            kit::section(
-                ui,
-                "Режим для всех вентиляторов",
-                "Чтобы настроить один вентилятор отдельно, щёлкните по его плитке ниже",
-            );
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for (i, n) in fan_curve::FAN_MODE_NAMES.iter().enumerate() {
-                    let i = i as i32;
-                    if pill(ui, n, self.s.fan_mode_all == i).clicked() && self.s.fan_mode_all != i {
-                        self.s.fan_mode_all = i;
-                        save = true;
-                    }
-                }
-            });
-            ui.add_space(6.0);
-            let all = self.s.fan_mode_all;
-            if (1..=3).contains(&all) {
-                kit::cap(ui, format!("Кривая режима: {}", preset_text(all)));
+        kit::block(ui, "Режим для всех", |ui| {
+            let at = self.s.fan_mode_all.max(0) as usize;
+            if let Some(i) = kit::segments(ui, &fan_curve::FAN_MODE_NAMES, Some(at)) {
+                save |= i != at;
+                self.s.fan_mode_all = i as i32;
             }
-            kit::cap(ui, "Минимум 20 %, а при 90 °C на CPU — всегда 100 %. Для помпы лучше «Авто» или «Максимум». После выхода управляет BIOS.");
+            kit::cap(ui, "Не ниже 20 %, а от 90 °C на процессоре всегда 100 %. Скорость меняется плавно, без рывков.");
         });
-        ui.add_space(20.0);
-
-        // ── Работают ──
-        if !active.is_empty() {
-            kit::h2(ui, &format!("Работают · {}", active.len()));
-            ui.add_space(10.0);
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(16.0, 16.0);
-                ui.horizontal_wrapped(|ui| {
-                    for fan in &active {
+        // Забыть анимацию остановившихся: при новом старте вентилятор снова раскрутится с нуля.
+        self.fan_anim.retain(|id, _| active.iter().any(|f| &f.id == id));
+        if !st.fans.is_empty() {
+            if !self.fan_sel.as_ref().is_some_and(|id| st.fans.iter().any(|f| &f.id == id)) {
+                self.fan_sel = active.first().or(st.fans.first()).map(|f| f.id.clone());
+            }
+            let mut cols = kit::split(ui, &[1., 1.25]);
+            for (title, list) in [("Работают", &active), ("Стоят или не подключены", &idle)] {
+                if list.is_empty() {
+                    continue;
+                }
+                kit::block(&mut cols[0], title, |ui| {
+                    for fan in list {
                         let mode = self.fan_mode_label(&fan.id);
                         let sel = self.fan_sel.as_deref() == Some(fan.id.as_str());
-                        let (clicked, rect) = self.fan_tile(ui, fan, &mode, sel, dt);
-                        if sel {
-                            self.fan_sel_rect = Some(rect);
-                        }
-                        if clicked {
-                            clicked_tile = true;
-                            self.fan_sel = if sel { None } else { Some(fan.id.clone()) };
-                            self.fan_sel_rect = Some(rect);
+                        if self.fan_row(ui, fan, &mode, sel, dt) {
+                            self.fan_sel = Some(fan.id.clone());
                         }
                     }
                 });
-            });
-            ui.add_space(22.0);
-        } else if st.read && st.error.is_none() && !st.fans.is_empty() {
-            kit::cap(ui, "Сейчас ни один вентилятор не крутится.");
-            ui.add_space(16.0);
-        }
-        // Забыть анимацию остановившихся: при новом старте вентилятор снова раскрутится с нуля.
-        self.fan_anim
-            .retain(|id, _| active.iter().any(|f| &f.id == id));
-
-        // ── Не подключены ──
-        if !idle.is_empty() {
-            kit::h2(ui, &format!("Не подключены · {}", idle.len()));
-            ui.add_space(4.0);
-            kit::cap(
-                ui,
-                "Обороты 0: на разъёме ничего нет или вентилятор стоит. Щелчок — настройки канала.",
-            );
-            ui.add_space(10.0);
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-                ui.horizontal_wrapped(|ui| {
-                    for fan in &idle {
-                        let sel = self.fan_sel.as_deref() == Some(fan.id.as_str());
-                        let (clicked, rect) = self.fan_idle_tile(ui, fan, sel);
-                        if sel {
-                            self.fan_sel_rect = Some(rect);
-                        }
-                        if clicked {
-                            clicked_tile = true;
-                            self.fan_sel = if sel { None } else { Some(fan.id.clone()) };
-                            self.fan_sel_rect = Some(rect);
-                        }
-                    }
-                });
-            });
-        }
-
-        // ── Окошко настроек рядом с плиткой ──
-        if self.fan_pop_for != self.fan_sel {
-            self.fan_pop_for = self.fan_sel.clone();
-            self.fan_pop_at = std::time::Instant::now();
-        }
-        let selected = self
-            .fan_sel
-            .clone()
-            .and_then(|id| st.fans.iter().find(|f| f.id == id).cloned());
-        if let (Some(fan), Some(anchor)) = (selected, self.fan_sel_rect) {
-            let ctx = ui.ctx().clone();
-            let screen = ctx.screen_rect();
-            let (w, gap) = (420.0, 12.0);
-            let x = if anchor.right() + gap + w <= screen.right() - 8.0 {
-                anchor.right() + gap
-            } else if anchor.left() - gap - w >= screen.left() + 8.0 {
-                anchor.left() - gap - w
-            } else {
-                (anchor.center().x - w / 2.0).clamp(
-                    screen.left() + 8.0,
-                    (screen.right() - 8.0 - w).max(screen.left() + 8.0),
-                )
-            };
-            let t = (self.fan_pop_at.elapsed().as_secs_f32() / 0.15).min(1.0);
-            let k = 1.0 - (1.0 - t).powi(3);
-            if t < 1.0 {
-                ctx.request_repaint();
             }
-            let area = egui::Area::new(egui::Id::new("fan_popup"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(egui::pos2(x, anchor.top() + (1.0 - k) * 6.0))
-                .constrain(true)
-                .show(&ctx, |ui| {
-                    ui.set_opacity(k);
-                    popup_frame().show(ui, |ui| {
-                        ui.set_width(w - 40.0);
-                        self.fan_settings(ui, &fan, &st, &mut save);
-                    });
-                });
-            let popup = area.response.rect;
-            let (clicked, pos, esc) = ctx.input(|i| {
-                (
-                    i.pointer.any_click(),
-                    i.pointer.interact_pos(),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-            let outside = pos.map(|p| !popup.contains(p)).unwrap_or(false);
-            if esc || (clicked && !clicked_tile && outside) {
-                self.fan_sel = None;
+            let chosen = st.fans.iter().find(|f| Some(&f.id) == self.fan_sel.as_ref()).cloned();
+            if let Some(fan) = chosen {
+                kit::block(&mut cols[1], &fan.name, |ui| self.fan_settings(ui, &fan, &st, &mut save));
             }
+            kit::join(ui, cols);
         }
         if save {
             self.save();
@@ -2840,157 +2369,39 @@ impl App {
         }
     }
 
-    /// Плитка работающего вентилятора (в стиле плиток главной, 250×300): картинка вентилятора,
-    /// крыльчатка которой крутится со скоростью по оборотам (с инерцией), имя, обороты, режим.
-    fn fan_tile(
-        &mut self,
-        ui: &mut egui::Ui,
-        fan: &Fan,
-        mode: &str,
-        selected: bool,
-        dt: f32,
-    ) -> (bool, egui::Rect) {
-        use std::f32::consts::TAU;
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(250.0, 300.0), egui::Sense::click());
-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let hover = ui.ctx().animate_bool(resp.id, resp.hovered());
-        let seed = fan
-            .id
-            .bytes()
-            .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(u32::from(b)));
-        let anim = self
-            .fan_anim
-            .entry(fan.id.clone())
-            .or_insert_with(|| FanAnim {
-                angle: (seed % 628) as f32 / 100.0,
-                omega: 0.0,
-            });
-        let rpm = fan.rpm.unwrap_or(0.0) as f32;
+    /// Строка вентилятора: крыльчатка крутится по оборотам, рядом имя, режим и скорость. true — выбрали.
+    fn fan_row(&mut self, ui: &mut egui::Ui, fan: &Fan, mode: &str, selected: bool, dt: f32) -> bool {
+        use egui::*;
+        let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 66.), Sense::click());
+        let rpm = fan.rpm.unwrap_or(0.) as f32;
+        let anim = self.fan_anim.entry(fan.id.clone()).or_insert(FanAnim { angle: 0.3, omega: 0. });
         // ~2250 об/мин → ~1,6 оборота в секунду на экране; раскрутка и остановка плавные.
-        let target = rpm * 0.0045;
-        anim.omega += (target - anim.omega) * (1.0 - (-dt * 1.6).exp());
-        anim.angle = (anim.angle + anim.omega * dt) % TAU;
+        anim.omega += (rpm * 0.0045 - anim.omega) * (1. - (-dt * 1.6).exp());
+        anim.angle = (anim.angle + anim.omega * dt) % std::f32::consts::TAU;
         let angle = anim.angle;
-
-        let r = rect;
+        let fill = if selected || hit.hovered() { kit::HOVER } else { kit::CHIP };
+        ui.painter().rect_filled(r, 12., fill);
+        if selected {
+            ui.painter().rect_stroke(r, 12., Stroke::new(1.5_f32, kit::ACCENT));
+        }
+        let art = Rect::from_center_size(r.left_center() + vec2(36., 0.), Vec2::splat(52.));
+        let tint = Color32::from_gray(if rpm > 50. { 255 } else { 110 });
+        self.led_art.fan_plain(ui, art, Some(angle), tint);
+        let shown = ui.ctx().animate_value_with_time(hit.id.with("rpm"), rpm, 0.6);
         let p = ui.painter();
-        let tilt = Tilt::toward_cursor(ui.ctx(), rect, hover, 0.15);
-        let lit = if selected { 1. } else { hover };
-        liquid::draw_tilted(p, r, 22., Surface::Tile, lit, &tilt);
-        let c = egui::Rect::from_min_max(
-            egui::pos2(r.left() + 20.0, r.top() + 16.0),
-            egui::pos2(r.right() - 20.0, r.bottom() - 18.0),
-        );
-        p.text(
-            c.left_top(),
-            egui::Align2::LEFT_TOP,
-            kit::ellipsize(&fan.name, 26).to_uppercase(),
-            kit::semibold(10.5),
-            theme::MUTED,
-        );
-        let pct = fan.percent.map(|x| format!("{x:.0} %")).unwrap_or_default();
-        p.text(
-            c.right_top(),
-            egui::Align2::RIGHT_TOP,
-            pct,
-            kit::semibold(10.5),
-            theme::MUTED,
-        );
-
-        let status_mid = c.bottom() - 10.0;
-        let detail_top = c.bottom() - 52.;
-        let name_top = detail_top - 3.0 - 26.0;
-        let art = egui::Rect::from_min_max(
-            egui::pos2(c.left(), c.top() + 20.0),
-            egui::pos2(c.right(), name_top - 10.0),
-        );
-        self.led_art
-            .fan_plain(ui, art, Some(angle), egui::Color32::WHITE);
-
-        let p = ui.painter();
-        let rpm_shown = ui
-            .ctx()
-            .animate_value_with_time(resp.id.with("rpm"), rpm, 0.6);
-        let num = p.text(
-            egui::pos2(c.left(), name_top),
-            egui::Align2::LEFT_TOP,
-            format!("{rpm_shown:.0}"),
-            kit::semibold(19.0),
-            theme::TEXT,
-        );
-        p.text(
-            egui::pos2(num.right() + 6.0, num.bottom() - 3.0),
-            egui::Align2::LEFT_BOTTOM,
-            "об/мин",
-            egui::FontId::proportional(12.5),
-            theme::MUTED,
-        );
-        p.text(
-            egui::pos2(c.left(), detail_top),
-            egui::Align2::LEFT_TOP,
-            kit::ellipsize(mode, 34),
-            egui::FontId::proportional(12.5),
-            theme::MUTED,
-        );
-        let (who, good) = if fan.controlled {
-            ("Управляет программа", true)
+        let x = r.left() + 74.;
+        let room = ((r.width() - 74. - 110.) / 7.2).max(6.) as usize;
+        p.text(pos2(x, r.top() + 23.), Align2::LEFT_CENTER, kit::ellipsize(&fan.name, room), kit::semibold(14.), kit::TEXT);
+        p.text(pos2(x, r.top() + 44.), Align2::LEFT_CENTER, kit::ellipsize(mode, room), FontId::proportional(12.5), kit::MUTED);
+        let right = r.right() - 14.;
+        let (speed, load) = if rpm > 50. {
+            (format!("{shown:.0} об/мин"), fan.percent.map_or(String::new(), |v| format!("{v:.0} %")))
         } else {
-            ("Управляет плата", false)
+            ("0 об/мин".into(), String::new())
         };
-        p.circle_filled(
-            egui::pos2(c.left() + 10., status_mid),
-            4.5,
-            if good { kit::GOOD } else { theme::MUTED },
-        );
-        p.text(
-            egui::pos2(c.left() + 22.0, status_mid),
-            egui::Align2::LEFT_CENTER,
-            who,
-            egui::FontId::proportional(14.0),
-            theme::TEXT,
-        );
-        (resp.clicked(), rect)
-    }
-
-    /// Плитка неподключённого канала (180×196): вентилятор приглушён и не крутится.
-    fn fan_idle_tile(
-        &mut self,
-        ui: &mut egui::Ui,
-        fan: &Fan,
-        selected: bool,
-    ) -> (bool, egui::Rect) {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(180.0, 196.0), egui::Sense::click());
-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let hover = ui.ctx().animate_bool(resp.id, resp.hovered());
-        let p = ui.painter();
-        let tilt = Tilt::toward_cursor(ui.ctx(), rect, hover, 0.15);
-        let lit = if selected { 1. } else { hover };
-        liquid::draw_tilted(p, rect, 22., Surface::Tile, lit, &tilt);
-        let c = rect.shrink2(egui::vec2(16.0, 14.0));
-        let art = egui::Rect::from_min_max(c.left_top(), egui::pos2(c.right(), c.bottom() - 44.0));
-        let tint = egui::Color32::from_gray(if hover > 0.5 { 120 } else { 80 });
-        self.led_art.fan_plain(ui, art, Some(0.35), tint);
-        let p = ui.painter();
-        p.text(
-            egui::pos2(c.left(), c.bottom() - 38.0),
-            egui::Align2::LEFT_TOP,
-            kit::ellipsize(&fan.name, 18),
-            kit::semibold(14.0),
-            theme::TEXT,
-        );
-        let sub = if fan.controlled {
-            "Стоит · управляет программа"
-        } else {
-            "Не подключён"
-        };
-        p.text(
-            egui::pos2(c.left(), c.bottom() - 16.0),
-            egui::Align2::LEFT_TOP,
-            sub,
-            egui::FontId::proportional(12.0),
-            theme::MUTED,
-        );
-        (resp.clicked(), rect)
+        p.text(pos2(right, r.top() + 23.), Align2::RIGHT_CENTER, speed, kit::semibold(13.5), kit::TEXT);
+        p.text(pos2(right, r.top() + 44.), Align2::RIGHT_CENTER, load, FontId::proportional(12.5), kit::MUTED);
+        hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
     }
 
     /// Настройки выбранного канала: режим, своя скорость или кривая.
@@ -2999,45 +2410,13 @@ impl App {
         let modes = fan_curve::FAN_MODE_NAMES;
         let id = fan.id.clone();
         let all = self.s.fan_mode_all;
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(&fan.name)
-                    .font(kit::semibold(17.0))
-                    .color(theme::TEXT),
-            );
-            let rpm = match fan.rpm {
-                Some(r) if r > 50.0 => format!("{r:.0} об/мин"),
-                _ => "не крутится".to_string(),
-            };
-            ui.label(muted_text(rpm));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("Закрыть")
-                    .on_hover_text("Esc или щелчок мимо окошка")
-                    .clicked()
-                {
-                    self.fan_sel = None;
-                }
-            });
-        });
-        ui.add_space(8.0);
         let own = self.s.fan_modes.as_ref().and_then(|m| m.get(&id)).copied();
         let mut sel = own.unwrap_or(-1);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            let as_all = format!(
-                "Как для всех ({})",
-                modes.get(all.max(0) as usize).copied().unwrap_or("?")
-            );
-            if pill(ui, &as_all, sel < 0).clicked() {
-                sel = -1;
-            }
-            for (i, n) in modes.iter().enumerate() {
-                if pill(ui, n, sel == i as i32).clicked() {
-                    sel = i as i32;
-                }
-            }
-        });
+        let mut names = vec!["Как у всех"];
+        names.extend(modes);
+        if let Some(i) = kit::segments(ui, &names, Some((sel + 1).max(0) as usize)) {
+            sel = i as i32 - 1;
+        }
         if sel != own.unwrap_or(-1) {
             let m = self.s.fan_modes.get_or_insert_with(Default::default);
             if sel < 0 {
@@ -3060,8 +2439,7 @@ impl App {
                 .and_then(|m| m.get(&id))
                 .copied()
                 .unwrap_or(60);
-            ui.label(muted_text(format!("Скорость: {pct} %")));
-            let r = ui.add(egui::Slider::new(&mut pct, FAN_MIN_PERCENT..=100).show_value(false));
+            let r = kit::slider(ui, "Скорость", &mut pct, FAN_MIN_PERCENT..=100, |v| format!("{v} %"));
             if r.changed() {
                 self.s
                     .fan_percent
@@ -3140,25 +2518,6 @@ fn preset_text(m: i32) -> String {
         .unwrap_or_default()
 }
 
-/// Кнопка-переключатель как вкладки страницы клавиатуры: выбранная — розовая, остальные — тёмные.
-fn pill(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
-    let (fg, fill, line) = if selected {
-        (kit::INK, theme::ACCENT, theme::ACCENT)
-    } else {
-        (theme::TEXT, theme::SURFACE2, theme::LINE)
-    };
-    let b = egui::Button::new(
-        egui::RichText::new(text)
-            .font(kit::semibold(13.0))
-            .color(fg),
-    )
-    .fill(fill)
-    .stroke(egui::Stroke::new(1.0_f32, line))
-    .rounding(17.0)
-    .min_size(egui::vec2(0.0, 34.0));
-    ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// Подсказка под выбранным режимом (ArgbModeHint в C#).
 fn argb_mode_hint(v: i32) -> &'static str {
     match v {
@@ -3183,24 +2542,6 @@ fn argb_hint(v: i32) -> &'static str {
         8 => "продолжение клавиатуры",
         _ => "",
     }
-}
-
-/// Всплывающее окошко: тёмное матовое стекло с тенью (поверх содержимого текст должен читаться).
-fn popup_frame() -> egui::Frame {
-    egui::Frame::none()
-        .fill(egui::Color32::from_rgba_unmultiplied(17, 17, 19, 244))
-        .stroke(egui::Stroke::new(
-            1.0_f32,
-            egui::Color32::from_white_alpha(40),
-        ))
-        .rounding(18.0)
-        .inner_margin(egui::Margin::same(20.0))
-        .shadow(egui::epaint::Shadow {
-            offset: egui::vec2(0.0, 10.0),
-            blur: 30.0,
-            spread: 0.0,
-            color: egui::Color32::from_black_alpha(170),
-        })
 }
 
 /// PaintPalette из MainWindow.KeyPaint.cs: те же 14 цветов у подсветки и у кисти.
@@ -3292,17 +2633,17 @@ fn muted_text(t: impl Into<String>) -> egui::RichText {
 fn switch_row(ui: &mut egui::Ui, value: &mut bool, title: &str, hint: &str) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        let width = (ui.available_width() - 76.).max(130.);
+        let width = (ui.available_width() - 60.).max(90.);
         ui.vertical(|ui| {
             ui.set_width(width);
             ui.label(
-                egui::RichText::new(title)
-                    .font(kit::semibold(14.))
-                    .color(theme::TEXT),
+                egui::RichText::new(title).size(14.).color(theme::TEXT),
             );
-            kit::cap(ui, hint);
+            if !hint.is_empty() {
+                kit::cap(ui, hint);
+            }
         });
-        let (r, mut response) = ui.allocate_exact_size(egui::vec2(54., 28.), egui::Sense::click());
+        let (r, mut response) = ui.allocate_exact_size(egui::vec2(42., 24.), egui::Sense::click());
         if response.clicked() {
             *value = !*value;
             response.mark_changed();
@@ -3320,17 +2661,17 @@ fn switch_row(ui: &mut egui::Ui, value: &mut bool, title: &str, hint: &str) -> b
         let col = kit::lerp_color(theme::SURFACE2, theme::ACCENT, k);
         paint.rect(
             r,
-            14.,
+            12.,
             col,
-            egui::Stroke::new(1_f32, egui::Color32::from_white_alpha(90)),
+            egui::Stroke::new(1_f32, egui::Color32::from_white_alpha(40)),
         );
-        let center = r.left_center() + egui::vec2(14. + 26. * k, 0.);
+        let center = r.left_center() + egui::vec2(12. + 18. * k, 0.);
         paint.circle_filled(
             center + egui::vec2(0., 2.),
-            11.,
+            9.,
             egui::Color32::from_black_alpha(55),
         );
-        paint.circle_filled(center, 10.8, theme::TEXT);
+        paint.circle_filled(center, 8.8, theme::TEXT);
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
     });
     changed
@@ -3538,111 +2879,19 @@ fn fan_mode_summary(s: &Settings) -> String {
     }
 }
 
-// Uniform 22-point line icons. Pure vector paths stay sharp at fractional Windows scaling.
 fn shortcut(p: &egui::Painter, c: egui::Pos2, tab: Tab, color: egui::Color32) {
-    use egui::*;
-    let pen = Stroke::new(1.65_f32, color);
-    let at = |x, y| c + vec2(x, y);
-    let line = |x, y, a, b| {
-        p.line_segment([at(x, y), at(a, b)], pen);
+    let icon = match tab {
+        Tab::Devices => Icon::Home,
+        Tab::Keyboard => Icon::Keyboard,
+        Tab::Mouse => Icon::Mouse,
+        Tab::Microphone => Icon::Mic,
+        Tab::Fans => Icon::Fan,
+        Tab::Pump => Icon::Pump,
+        Tab::Argb => Icon::Light,
+        Tab::System => Icon::System,
+        Tab::App => Icon::Settings,
     };
-    let frame = |x, y, w, h, r| {
-        p.rect_stroke(Rect::from_center_size(at(x, y), vec2(w, h)), r, pen);
-    };
-    let dot = |x, y, r| {
-        p.circle_filled(at(x, y), r, color);
-    };
-    match tab {
-        Tab::Devices => {
-            for x in [-5., 5.] {
-                for y in [-5., 5.] {
-                    frame(x, y, 7., 7., 2.);
-                }
-            }
-        }
-        Tab::Keyboard => {
-            frame(0., 0., 21., 14., 3.);
-            for x in [-6., -2., 2., 6.] {
-                dot(x, -3., 0.9);
-                dot(x, 0., 0.9);
-            }
-            line(-4., 3.5, 4., 3.5);
-        }
-        Tab::Mouse => {
-            frame(0., 0., 13., 20., 6.5);
-            line(0., -5., 0., -1.5);
-        }
-        Tab::Microphone => {
-            frame(0., -3., 8., 14., 4.);
-            let mut path = vec![at(-7.5, -1.)];
-            for i in 0..=20 {
-                let a = i as f32 * std::f32::consts::PI / 20.;
-                path.push(at(-7.5 * a.cos(), 7.5 * a.sin()));
-            }
-            path.push(at(7.5, -1.));
-            p.add(Shape::line(path, pen));
-            line(0., 7.5, 0., 10.);
-        }
-        Tab::Pump => {
-            let mut pts = vec![at(0., -10.)];
-            for i in 0..=24 {
-                let a = i as f32 * std::f32::consts::PI / 24.;
-                pts.push(at(7. * a.cos(), 2. + 7. * a.sin()));
-            }
-            p.add(Shape::closed_line(pts, pen));
-            line(-3.5, 2., -2., 4.);
-        }
-        Tab::Fans => {
-            dot(0., 0., 1.8);
-            for i in 0..4 {
-                let rot = emath::Rot2::from_angle(i as f32 * std::f32::consts::FRAC_PI_2);
-                let pts = [
-                    vec2(0., -2.),
-                    vec2(-1., -5.),
-                    vec2(0., -8.),
-                    vec2(3., -9.),
-                    vec2(6., -8.),
-                    vec2(6.5, -6.),
-                    vec2(5., -4.),
-                    vec2(2., -3.),
-                ];
-                p.add(Shape::line(
-                    pts.map(|v| c + rot * v).to_vec(),
-                    Stroke::new(1.45_f32, color),
-                ));
-            }
-        }
-        Tab::Argb | Tab::App => {
-            let gear = tab == Tab::App;
-            p.circle_stroke(c, if gear { 3. } else { 4.5 }, pen);
-            if gear {
-                p.circle_stroke(c, 7.5, pen);
-            }
-            for i in 0..8 {
-                let a = Vec2::angled(std::f32::consts::FRAC_PI_4 * i as f32);
-                p.line_segment(
-                    [c + a * 7.5, c + a * 10.],
-                    Stroke::new(if gear { 2.7_f32 } else { 1.6 }, color),
-                );
-            }
-        }
-        Tab::System => {
-            p.circle_stroke(c, 9., pen);
-            dot(0., -4., 1.2);
-            line(0., -0.8, 0., 4.5);
-        }
-    }
-}
-
-/// Карточка в колонке: `ui.columns` растягивает кнопки и строки по ширине, здесь это не нужно.
-fn left_card(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
-    kit::card().show(ui, |ui| {
-        let width = ui.available_width();
-        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(width);
-            body(ui);
-        });
-    });
+    icons::draw(p, icon, c, 22., color);
 }
 
 /// Карточка «Мой ПК»: датчики слева, картинка в 3D-рамке справа.
@@ -4039,7 +3288,7 @@ mod theme {
         v.selection.stroke = Stroke::new(1.5_f32, INK);
         v.slider_trailing_fill = true;
 
-        let r = Rounding::same(14.0);
+        let r = Rounding::same(10.0);
         let w = &mut v.widgets;
         w.noninteractive.bg_fill = CARD;
         w.noninteractive.weak_bg_fill = CARD;
@@ -4048,7 +3297,7 @@ mod theme {
         w.noninteractive.rounding = r;
         w.inactive.bg_fill = SURFACE2;
         w.inactive.weak_bg_fill = SURFACE2;
-        w.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+        w.inactive.bg_stroke = Stroke::NONE;
         w.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
         w.inactive.rounding = r;
         w.hovered.bg_fill = HOVER;
@@ -4068,7 +3317,7 @@ mod theme {
 
         ctx.style_mut(|s| {
             s.spacing.item_spacing = egui::vec2(10.0, 8.0);
-            s.spacing.button_padding = egui::vec2(14.0, 6.0);
+            s.spacing.button_padding = egui::vec2(13.0, 7.0);
             s.spacing.interact_size.y = 28.0;
             s.spacing.slider_width = 146.0;
             for (ts, size) in [

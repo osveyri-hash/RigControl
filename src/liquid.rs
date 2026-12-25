@@ -373,11 +373,12 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
     };
     let mut light = Mesh::default();
     // Яркость преломлённого фона, плотность стекла и ширина изгиба.
-    let (clear, alpha, bend) = match kind {
-        Surface::Panel => (0.15, 0.91, 24.),
-        Surface::Tile => (0.19, 0.84, 34.),
-        Surface::Dock => (0.20, 0.82, 26.),
-        Surface::Selection => (0.55, 0.60, 14.),
+    // Последнее — сила бликов: у карточек с настройками их нет совсем.
+    let (clear, alpha, bend, gloss) = match kind {
+        Surface::Panel => (0.13, 0.88, 6., 0.),
+        Surface::Tile => (0.14, 0.86, 12., 0.16),
+        Surface::Dock => (0.13, 0.88, 8., 0.10),
+        Surface::Selection => (0.55, 0.60, 6., 0.30),
     };
     let clear = clear + 0.05 * hover;
     let half = size * 0.5 - Vec2::splat(r);
@@ -393,7 +394,7 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
             let curve = bell(edge / 5.);
             let pos = tilt.project(pt, 0.);
 
-            let k = clear + 0.30 * curve;
+            let k = clear + 0.30 * curve * gloss;
             let v = (k * 255.) as u8;
             body.vertices.push(Vertex {
                 pos,
@@ -413,13 +414,15 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
             let shine = bell(
                 (x - 0.35 * size.x - y * 0.56 - 0.42 * size.x * sweep) / (0.16 * size.x.max(60.)),
             );
-            let base = 6.
-                + 9. * (1. - y / size.y).powi(3)
-                + shine * (5. + 9. * hover)
-                + halo * (7. + 12. * hover)
-                + rim * (14. + 120. * lit + 60. * halo + 14. * hover)
-                + curve * 14. * lit;
-            let pink = rim * (95. * back + 46. * hover) + curve * 16. * back + halo * hover * 14.;
+            let base = 5.
+                + 4. * (1. - y / size.y).powi(3)
+                + gloss
+                    * (shine * (5. + 9. * hover)
+                        + halo * (7. + 12. * hover)
+                        + rim * (14. + 120. * lit + 60. * halo + 14. * hover)
+                        + curve * 14. * lit);
+            let pink = gloss
+                * (rim * (95. * back + 46. * hover) + curve * 16. * back + halo * hover * 14.);
             let sel = if kind == Surface::Selection { 1. } else { 0. };
             light.colored_vertex(
                 pos,
@@ -447,7 +450,8 @@ fn shapes(p: &Painter, rect: Rect, r: f32, kind: Surface, hover: f32, tilt: &Til
     let mut layers = Vec::with_capacity(6);
     // Тень отрывается от фона, когда карточка приподнята.
     let lift = 3. + 9. * hover;
-    for (w, a) in [(9., 20), (4., 34)] {
+    let shade = if kind == Surface::Panel { [(5., 10), (2., 16)] } else { [(9., 14), (4., 24)] };
+    for (w, a) in shade {
         let mut shadow = contour(rect.expand(w), r + w, tilt, -10.);
         for q in &mut shadow {
             q.y += lift;
@@ -464,7 +468,7 @@ fn shapes(p: &Painter, rect: Rect, r: f32, kind: Surface, hover: f32, tilt: &Til
         r,
         tilt,
         0.,
-        Stroke::new(1_f32, Color32::from_white_alpha(26)),
+        Stroke::new(1_f32, Color32::from_white_alpha(11)),
     ));
     if hover > 0. {
         let a = (hover * 120.) as u8;
@@ -508,7 +512,7 @@ impl Card {
             let tilt = Tilt::flat(rect);
             ui.painter().set(
                 idx,
-                shapes(ui.painter(), rect, 22., Surface::Panel, 0., &tilt),
+                shapes(ui.painter(), rect, 16., Surface::Panel, 0., &tilt),
             );
         }
         response

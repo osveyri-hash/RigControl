@@ -16,6 +16,7 @@ use eframe::egui::{
 use crate::keypaint::{self, KeyCap, HEIGHT, KEYS, ORIGIN_X, ORIGIN_Y, WIDTH};
 use crate::protocol::parse_color;
 use crate::settings::Settings;
+use crate::ui_kit as kit;
 
 /// Сколько после правки схема показывает раскраску, а не то, что горит (3 с после отпускания, как в C#).
 const EDIT_HOLD: Duration = Duration::from_millis(3000);
@@ -143,18 +144,32 @@ impl KeyPainter {
             self.art = load_art(ui.ctx());
             self.art_failed = self.art.is_none();
         }
-        let scale = (ui.available_width() / WIDTH as f32).min(330.0 / HEIGHT as f32);
+        let scale = (ui.available_width() / WIDTH as f32).min(400.0 / HEIGHT as f32);
+        let free = ui.available_width() - WIDTH as f32 * scale;
         let size = vec2(WIDTH as f32 * scale, HEIGHT as f32 * scale);
-        let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
+        let (resp, painter) = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(free / 2.0);
+                ui.allocate_painter(size, Sense::click_and_drag())
+            })
+            .inner;
         let resp = resp.on_hover_cursor(egui::CursorIcon::Crosshair);
         let o = resp.rect.min;
-        painter.rect(
-            resp.rect,
-            10.0 * scale,
-            Color32::from_rgb(0x1A, 0x1A, 0x1A),
-            Stroke::new(1.0_f32, Color32::from_rgb(0x53, 0x5B, 0x68)),
-        );
+        // Корпус: скруглённый, со светлой верхней гранью и углублением под клавиши.
+        let round = 13.0 * scale;
+        for (grow, a) in [(7.0, 26), (3.0, 46)] {
+            painter.rect_filled(
+                resp.rect.expand(grow * scale).translate(vec2(0.0, 5.0 * scale)),
+                round + grow * scale,
+                Color32::from_black_alpha(a),
+            );
+        }
+        kit::gradient_rounded(&painter, resp.rect, round, Color32::from_rgb(0x4A, 0x49, 0x50), Color32::from_rgb(0x1B, 0x1A, 0x1E));
+        kit::gradient_rounded(&painter, resp.rect.shrink(1.5 * scale), round, Color32::from_rgb(0x2A, 0x29, 0x2E), Color32::from_rgb(0x16, 0x15, 0x18));
+        painter.rect_filled(resp.rect.shrink(9.0 * scale), 9.0 * scale, Color32::from_rgb(0x0C, 0x0B, 0x0D));
 
+        // На схеме AJAZZ между клавишами большие просветы: растягиваем колпачки, как они стоят вживую.
         let key_rect = |k: &KeyCap| {
             Rect::from_min_size(
                 Pos2::new(
@@ -163,11 +178,12 @@ impl KeyPainter {
                 ),
                 vec2(k.w as f32 * scale, k.h as f32 * scale),
             )
+            .expand(4.1 * scale)
         };
         let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
         let hovered = pointer.and_then(|p| {
             KEYS.iter()
-                .find(|k| key_rect(k).expand(3.0 * scale).contains(p))
+                .find(|k| key_rect(k).contains(p))
                 .copied()
         });
 
@@ -254,9 +270,8 @@ impl KeyPainter {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
 
-        for k in KEYS {
-            let r = key_rect(k).shrink(1.5 * scale);
-            let glow = if mirror_shown {
+        let glow_of = |k: &KeyCap| {
+            let c = if mirror_shown {
                 shown
                     .as_ref()
                     .and_then(|(bank, _)| crate::light_mirror::bank_color(bank, k.code))
@@ -264,61 +279,68 @@ impl KeyPainter {
             } else {
                 self.paint.get(&k.code.to_string()).map(|h| rgb(h))
             };
-            let lit = glow.filter(|c| u32::from(c[0]) + u32::from(c[1]) + u32::from(c[2]) > 24);
-            let rounding = 3.0 * scale;
-            if let Some(c) = lit {
-                let col = Color32::from_rgb(c[0], c[1], c[2]);
-                painter.rect_filled(
-                    r.expand(3.0 * scale),
-                    rounding + 2.0,
-                    col.gamma_multiply(0.35),
-                );
+            c.filter(|c| u32::from(c[0]) + u32::from(c[1]) + u32::from(c[2]) > 24)
+                .map(|c| Color32::from_rgb(c[0], c[1], c[2]))
+        };
+        // Сначала весь свет: он лежит под колпачками и смешивается в просветах.
+        for k in KEYS {
+            if let Some(c) = glow_of(k) {
+                let r = key_rect(k);
+                for (grow, a) in [(4.5, 0.12), (2.5, 0.25), (0.8, 0.75)] {
+                    painter.rect_filled(r.expand(grow * scale), (5.0 + grow) * scale, c.gamma_multiply(a));
+                }
             }
-            // Колпачок: рисунок с фото (подписи уже на нём) или цвет колпачка с подписью.
+        }
+        for k in KEYS {
+            let over = hovered.is_some_and(|h| h.code == k.code);
+            let pressed = over && drawing;
+            let skirt = key_rect(k).shrink(1.1 * scale);
+            let base = match keypaint::cap_color(k.code) {
+                "#1C1C1C" => [0x2B, 0x2A, 0x2E],
+                c => rgb(c),
+            };
+            let shade = |f: f32| Color32::from_rgb((f32::from(base[0]) * f) as u8, (f32::from(base[1]) * f) as u8, (f32::from(base[2]) * f) as u8);
+            // Юбка колпачка темнее снизу, верх приподнят: так видно высоту.
+            kit::gradient_rounded(&painter, skirt, 4.5 * scale, shade(0.74), shade(0.36));
+            if let Some(c) = glow_of(k) {
+                let low = Rect::from_min_max(Pos2::new(skirt.left(), skirt.bottom() - 6.0 * scale), skirt.max);
+                painter.rect_filled(low, 4.5 * scale, c.gamma_multiply(0.38));
+            }
+            let sink = if pressed { 1.6 } else { 0.0 };
+            let top = Rect::from_min_max(
+                skirt.min + vec2(2.9, 1.3 + sink) * scale,
+                skirt.max - vec2(2.9, 5.6 - sink) * scale,
+            );
+            let r = 3.6 * scale;
+            painter.rect_filled(top.translate(vec2(0.0, 0.9 * scale)), r, Color32::from_black_alpha(70));
             match (&self.art, keypaint::has_art(k.code)) {
                 (Some(tex), true) => {
                     let uv = Rect::from_min_size(
                         Pos2::new(
-                            ((k.x - ORIGIN_X - 2.0) / WIDTH) as f32,
-                            ((k.y - ORIGIN_Y - 5.5) / HEIGHT) as f32,
+                            ((k.x - ORIGIN_X - 0.5) / WIDTH) as f32,
+                            ((k.y - ORIGIN_Y - 4.0) / HEIGHT) as f32,
                         ),
-                        vec2(((k.w + 4.0) / WIDTH) as f32, ((k.h + 4.0) / HEIGHT) as f32),
+                        vec2(((k.w + 1.0) / WIDTH) as f32, ((k.h + 1.0) / HEIGHT) as f32),
                     );
-                    painter.image(tex.id(), r, uv, Color32::WHITE);
+                    egui::Image::from_texture(egui::load::SizedTexture::from_handle(tex))
+                        .uv(uv)
+                        .rounding(r)
+                        .paint_at(ui, top);
                 }
                 _ => {
-                    let [cr, cg, cb] = rgb(keypaint::cap_color(k.code));
-                    painter.rect_filled(r, rounding, Color32::from_rgb(cr, cg, cb));
+                    kit::gradient_rounded(&painter, top, r, shade(1.0), shade(0.93));
                     if k.code != 102 && !k.label.is_empty() {
-                        let light =
-                            0.299 * f32::from(cr) + 0.587 * f32::from(cg) + 0.114 * f32::from(cb)
-                                > 150.0;
-                        let tc = if light {
-                            Color32::from_rgb(0x22, 0x22, 0x22)
-                        } else {
-                            Color32::WHITE
-                        };
-                        painter.text(
-                            r.center(),
-                            Align2::CENTER_CENTER,
-                            k.label,
-                            FontId::proportional(9.0 * scale),
-                            tc,
-                        );
+                        let light = 0.299 * f32::from(base[0]) + 0.587 * f32::from(base[1]) + 0.114 * f32::from(base[2]) > 150.0;
+                        let ink = if light { Color32::from_rgb(0x22, 0x22, 0x22) } else { Color32::WHITE };
+                        painter.text(top.center(), Align2::CENTER_CENTER, k.label, FontId::proportional(9.0 * scale), ink);
                     }
                 }
             }
-            let stroke = match lit {
-                Some(c) => Stroke::new(1.5 * scale, Color32::from_rgb(c[0], c[1], c[2])),
-                None => Stroke::new(1.0_f32, Color32::from_rgb(0x47, 0x4C, 0x55)),
-            };
-            painter.rect_stroke(r, rounding, stroke);
-            if hovered.is_some_and(|h| h.code == k.code) {
-                painter.rect_stroke(
-                    r.expand(1.0),
-                    rounding,
-                    Stroke::new(1.5_f32, Color32::WHITE),
-                );
+            // Вогнутая верхушка: свет сверху, тень к нижнему краю.
+            kit::gradient_rounded(&painter, top, r, Color32::from_white_alpha(20), Color32::from_black_alpha(34));
+            painter.rect_stroke(top, r, Stroke::new((0.7 * scale).max(0.8), Color32::from_white_alpha(46)));
+            if over {
+                painter.rect_stroke(skirt.expand(1.0), 5.0 * scale, Stroke::new(1.5_f32, Color32::WHITE));
             }
         }
         if let Some(k) = hovered {

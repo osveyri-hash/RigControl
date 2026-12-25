@@ -51,6 +51,8 @@ pub mod hid;
 pub mod host;
 pub mod kb_light;
 #[cfg(feature = "gui")]
+pub mod icons;
+#[cfg(feature = "gui")]
 pub mod key_painter;
 pub mod keyboard;
 pub mod keypaint;

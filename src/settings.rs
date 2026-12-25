@@ -197,6 +197,7 @@ impl Settings {
             self.argb_mode = ARGB_RAINBOW_WAVE;
         }
         self.effect = effect_index_from_old(self.effect);
+        crate::lcdscene::replace_old_theme(self);
         if let Some(Value::Array(list)) = &mut self.profiles {
             for p in list.iter_mut() {
                 if p.get("ArgbMode").and_then(|v| v.as_i64()) == Some(ARGB_COLOR_WAVE as i64) {

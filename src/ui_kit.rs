@@ -1,11 +1,9 @@
-//! Общие элементы окна, как в Styles.xaml / Palette.xaml C#-версии: шрифты (Segoe UI, Segoe UI Semibold,
-//! значки Segoe MDL2 Assets), палитра, заголовки, подписи, карточки, точка состояния и значок батареи.
+//! Общие элементы окна: шрифты (Segoe UI, M PLUS Rounded), палитра, заголовки, карточки, кнопки, ползунки.
 //!
-//! Шрифты берутся из C:\Windows\Fonts. Нет файла — остаются шрифты egui, а значки MDL2 заменяются эмодзи
-//! ([`icon`]), так что окно не ломается и на чужой системе.
+//! Segoe UI берётся из папки шрифтов Windows. Нет файла — остаются шрифты egui, окно не ломается.
+//! Значки — контуры из [`crate::icons`].
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
+use crate::icons::Icon;
 use eframe::egui::{
     self, epaint::Mesh, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect,
     RichText, Rounding, Shape, Stroke, Vec2,
@@ -15,13 +13,17 @@ use eframe::egui::{
 pub const WINDOW: Color32 = Color32::from_rgb(6, 6, 7);
 pub const SURFACE: Color32 = Color32::from_rgb(14, 14, 16);
 pub const CARD: Color32 = Color32::from_rgb(21, 21, 24);
-pub const SURFACE2: Color32 = Color32::from_rgb(43, 42, 46);
-pub const HOVER: Color32 = Color32::from_rgb(66, 60, 66);
+pub const SURFACE2: Color32 = Color32::from_rgb(37, 34, 41);
+pub const HOVER: Color32 = Color32::from_rgb(56, 50, 60);
 pub const PRESSED: Color32 = Color32::from_rgb(92, 66, 78);
-pub const LINE: Color32 = Color32::from_rgb(98, 95, 102);
+/// Кнопки и варианты внутри карточек.
+pub const CHIP: Color32 = Color32::from_rgb(37, 34, 41);
+/// Мелкие заголовки над карточками.
+pub const CAPTION: Color32 = Color32::from_rgb(150, 144, 154);
+pub const LINE: Color32 = Color32::from_rgb(66, 62, 70);
 pub const LINE_HOVER: Color32 = Color32::from_rgb(214, 150, 176);
 pub const TEXT: Color32 = Color32::from_rgb(250, 248, 250);
-pub const MUTED: Color32 = Color32::from_rgb(200, 197, 203);
+pub const MUTED: Color32 = Color32::from_rgb(178, 172, 182);
 pub const ACCENT: Color32 = Color32::from_rgb(255, 158, 196);
 /// «На связи», заряд, уровень звука.
 pub const GOOD: Color32 = ACCENT;
@@ -29,30 +31,6 @@ pub const GOOD: Color32 = ACCENT;
 pub const BAD: Color32 = Color32::from_rgb(255, 92, 110);
 /// Текст на розовом и белом.
 pub const INK: Color32 = Color32::from_rgb(18, 16, 18);
-
-/// Глифы Segoe MDL2 Assets, которые использует C#-версия.
-pub mod glyph {
-    pub const DEVICES: char = '\u{E80F}';
-    pub const KEYBOARD: char = '\u{E765}';
-    pub const MOUSE: char = '\u{E962}';
-    pub const PUMP: char = '\u{E7F4}';
-    pub const LIGHT: char = '\u{E706}';
-    pub const FANS: char = '\u{E9CA}';
-    pub const SYSTEM: char = '\u{E770}';
-    pub const SETTINGS: char = '\u{E713}';
-    pub const CHEVRON: char = '\u{E76C}';
-    pub const CHARGING: char = '\u{E945}';
-    pub const USB: char = '\u{E88E}';
-    pub const WIRELESS: char = '\u{E701}';
-    pub const ADD: char = '\u{E710}';
-}
-
-static ICONS: AtomicBool = AtomicBool::new(false);
-
-/// Значки MDL2 загружены (есть segmdl2.ttf или SegoeIcons.ttf).
-pub fn icons_available() -> bool {
-    ICONS.load(Ordering::Relaxed)
-}
 
 fn font_file(names: &[&str]) -> Option<Vec<u8>> {
     let dir = std::env::var_os("WINDIR")
@@ -80,7 +58,7 @@ pub fn install_fonts(ctx: &egui::Context) {
             list.insert(0, "segoe".into());
         }
     }
-    let mut semibold = fallback.clone();
+    let mut semibold = fallback;
     if let Some(data) = font_file(&["seguisb.ttf", "segoeuib.ttf"]) {
         fonts
             .font_data
@@ -95,60 +73,11 @@ pub fn install_fonts(ctx: &egui::Context) {
 
     fonts.font_data.insert("rounded".into(),FontData::from_static(include_bytes!("../fonts/MPLUSRounded1c-Bold.ttf")));
     fonts.families.get_mut(&FontFamily::Name("semibold".into())).unwrap().insert(0,"rounded".into());
-    let mut icons = fallback;
-    if let Some(data) = font_file(&["segmdl2.ttf", "SegoeIcons.ttf"]) {
-        fonts
-            .font_data
-            .insert("mdl2".into(), FontData::from_owned(data));
-        icons.insert(0, "mdl2".into());
-        ICONS.store(true, Ordering::Relaxed);
-    }
-    fonts
-        .families
-        .insert(FontFamily::Name("icons".into()), icons);
     ctx.set_fonts(fonts);
 }
 
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
-}
-
-pub fn icon_font(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("icons".into()))
-}
-
-/// Значок MDL2 или, если шрифта нет, похожий эмодзи.
-pub fn icon(g: char) -> String {
-    if icons_available() {
-        return g.to_string();
-    }
-    match g {
-        glyph::DEVICES => "🖥",
-        glyph::KEYBOARD => "⌨",
-        glyph::MOUSE => "🖱",
-        glyph::PUMP => "💧",
-        glyph::LIGHT => "💡",
-        glyph::FANS => "🌀",
-        glyph::SYSTEM => "📊",
-        glyph::SETTINGS => "⚙",
-        glyph::CHEVRON => "›",
-        glyph::CHARGING => "⚡",
-        glyph::USB => "🔌",
-        glyph::WIRELESS => "📶",
-        glyph::ADD => "+",
-        _ => "●",
-    }
-    .to_string()
-}
-
-/// Текст значком: MDL2 — своим шрифтом, эмодзи — обычным.
-pub fn icon_text(g: char, size: f32, color: Color32) -> RichText {
-    let t = RichText::new(icon(g)).color(color);
-    if icons_available() {
-        t.font(icon_font(size))
-    } else {
-        t.size(size)
-    }
 }
 
 /// Заголовок страницы (H1): 26, полужирный.
@@ -189,7 +118,8 @@ pub fn primary_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text).font(semibold(14.0)).color(INK))
         .fill(ACCENT)
         .stroke(Stroke::NONE)
-        .min_size(Vec2::new(0.0, 36.0))
+        .rounding(10.0)
+        .min_size(Vec2::new(0.0, 34.0))
 }
 
 /// Подключить устройство: нумерованные шаги.
@@ -259,8 +189,172 @@ pub fn toggle(ui: &mut egui::Ui, value: &mut bool, text: impl Into<String>) -> e
 /// Стеклянный фон рассчитывается по фактическому размеру карточки.
 pub fn card() -> crate::liquid::Card {
     crate::liquid::Card(egui::Frame::none()
-        .rounding(Rounding::same(22.0))
-        .inner_margin(egui::Margin::symmetric(20.0, 16.0)))
+        .rounding(Rounding::same(16.0))
+        .inner_margin(egui::Margin::symmetric(18.0, 16.0)))
+}
+
+/// Мелкий заголовок над карточкой, вразрядку.
+pub fn caption(ui: &mut egui::Ui, text: &str) {
+    let mut job = egui::text::LayoutJob::default();
+    let format = egui::TextFormat {
+        font_id: semibold(10.5),
+        color: CAPTION,
+        extra_letter_spacing: 1.3,
+        ..Default::default()
+    };
+    job.append(&text.to_uppercase(), 6.0, format);
+    ui.label(job);
+}
+
+/// Раздел страницы: заголовок и карточка во всю ширину.
+pub fn block<T>(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui) -> T) -> T {
+    if !title.is_empty() {
+        caption(ui, title);
+    }
+    let out = card()
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui)
+        })
+        .inner;
+    ui.add_space(12.0);
+    out
+}
+
+/// Колонки с долями ширины. После заполнения — [`join`].
+pub fn split(ui: &mut egui::Ui, parts: &[f32]) -> Vec<egui::Ui> {
+    const GAP: f32 = 18.0;
+    let area = ui.available_rect_before_wrap();
+    let free = area.width() - GAP * (parts.len() - 1) as f32;
+    let sum: f32 = parts.iter().sum();
+    let mut x = area.left();
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| {
+            let w = (free * part / sum).floor();
+            let r = Rect::from_min_size(Pos2::new(x, area.top()), Vec2::new(w, area.height().max(10.0)));
+            x += w + GAP;
+            ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("column", i))
+                    .max_rect(r)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            )
+        })
+        .collect()
+}
+pub fn join(ui: &mut egui::Ui, columns: Vec<egui::Ui>) {
+    let all = columns.iter().fold(Rect::NOTHING, |r, c| r.union(c.min_rect()));
+    ui.advance_cursor_after_rect(all);
+}
+
+/// Ряд кнопок-вариантов одной ширины; не помещаются — в несколько рядов. Возвращает нажатую.
+pub fn segments<S: AsRef<str>>(ui: &mut egui::Ui, names: &[S], current: Option<usize>) -> Option<usize> {
+    const GAP: f32 = 8.0;
+    let free = ui.available_width();
+    let font = FontId::proportional(13.5);
+    let widest = names
+        .iter()
+        .map(|n| ui.painter().layout_no_wrap(n.as_ref().into(), font.clone(), TEXT).size().x)
+        .fold(0.0, f32::max);
+    let n = names.len().max(1);
+    let mut columns = (((free + GAP) / (widest + 20.0 + GAP)) as usize).clamp(1, n);
+    // Без одинокой кнопки в последнем ряду.
+    while columns > 2 && columns < n && n % columns == 1 {
+        columns -= 1;
+    }
+    let w = (free - GAP * (columns - 1) as f32) / columns as f32;
+    let (h, rows) = (34.0, n.div_ceil(columns));
+    let (area, _) = ui.allocate_exact_size(
+        Vec2::new(free, rows as f32 * (h + GAP) - GAP),
+        egui::Sense::hover(),
+    );
+    let mut picked = None;
+    for (i, name) in names.iter().enumerate() {
+        let at = Vec2::new((i % columns) as f32 * (w + GAP), (i / columns) as f32 * (h + GAP));
+        let r = Rect::from_min_size(area.min + at, Vec2::new(w, h));
+        let id = ui.id().with(("segment", area.min.x as i32, i, name.as_ref()));
+        let hit = ui
+            .interact(r, id, egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let on = current == Some(i);
+        let enabled = ui.is_enabled();
+        hit.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, on, name.as_ref())
+        });
+        let (fill, ink) = match (on, hit.hovered()) {
+            (true, _) => (ACCENT, INK),
+            (false, true) => (HOVER, TEXT),
+            _ => (CHIP, TEXT),
+        };
+        let p = ui.painter();
+        p.rect_filled(r, 10.0, fill);
+        p.text(r.center(), egui::Align2::CENTER_CENTER, name.as_ref(), font.clone(), ink);
+        if hit.clicked() {
+            picked = Some(i);
+        }
+    }
+    picked
+}
+
+/// Строка «название — ползунок — значение».
+pub fn slider<N: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+    shown: impl FnOnce(N) -> String,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let free = ui.available_width();
+        let name = (free * 0.32).clamp(70.0, 150.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(name, 30.0), egui::Sense::hover());
+        ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), TEXT);
+        ui.spacing_mut().slider_width = (free - name - 70.0 - 2.0 * ui.spacing().item_spacing.x).max(60.0);
+        let out = ui.add(egui::Slider::new(value, range).show_value(false));
+        let (r, _) = ui.allocate_exact_size(Vec2::new(64.0, 30.0), egui::Sense::hover());
+        ui.painter().text(r.right_center(), egui::Align2::RIGHT_CENTER, shown(*value), FontId::proportional(13.0), MUTED);
+        out
+    })
+    .inner
+}
+
+/// Кнопка с иконкой; пустой текст — только иконка.
+pub fn icon_button(ui: &mut egui::Ui, icon: Icon, text: &str, enabled: bool) -> egui::Response {
+    button(ui, icon, text, enabled, false)
+}
+/// То же, но главная — розовая.
+pub fn main_button(ui: &mut egui::Ui, icon: Icon, text: &str, enabled: bool) -> egui::Response {
+    button(ui, icon, text, enabled, true)
+}
+fn button(ui: &mut egui::Ui, icon: Icon, text: &str, enabled: bool, main: bool) -> egui::Response {
+    let font = if main { semibold(13.5) } else { FontId::proportional(13.5) };
+    let enabled = enabled && ui.is_enabled();
+    // Место берём прямо в строке, без вложенного Ui: иначе кнопка не переносится на новый ряд.
+    let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.45) };
+    let ink = fade(if main { INK } else { TEXT });
+    let galley = ui.painter().layout_no_wrap(text.into(), font, ink);
+    let w = if text.is_empty() { 36.0 } else { 44.0 + galley.size().x };
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let (r, hit) = ui.allocate_exact_size(Vec2::new(w, 34.0), sense);
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+    let fill = fade(match (main, enabled && hit.hovered()) {
+        (true, false) => ACCENT,
+        (true, true) => lerp_color(ACCENT, Color32::WHITE, 0.25),
+        (false, true) => HOVER,
+        (false, false) => CHIP,
+    });
+    let p = ui.painter();
+    p.rect_filled(r, 10.0, fill);
+    let x = if text.is_empty() { r.center().x } else { r.left() + 21.0 };
+    crate::icons::draw(p, icon, Pos2::new(x, r.center().y), 17.0, ink);
+    p.galley(Pos2::new(r.left() + 34.0, r.center().y - galley.size().y / 2.0), galley, ink);
+    if enabled {
+        hit.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        hit
+    }
 }
 
 /// Точка состояния: розовая со свечением — на связи, пустое серое кольцо — нет.
