@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use eframe::egui::{self, ColorImage, TextureHandle};
 
 pub const MICROPHONE: &str = "microphone";
 pub const MOUSE: &str = "mouse";
@@ -63,7 +63,7 @@ impl DeviceArt {
             .entry(key)
             .or_insert_with(|| {
                 let img = external(key).or_else(|| embedded(key).and_then(|b| decode(b, 330)))?;
-                Some(ctx.load_texture(format!("device-{key}"), img, TextureOptions::LINEAR))
+                Some(ctx.load_texture(format!("device-{key}"), img, crate::wallpaper::SMOOTH))
             })
             .clone()
     }

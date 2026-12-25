@@ -9,6 +9,7 @@
 use crate::cooler;
 use crate::lcdscene::{self, Background, Fonts, LcdItem, LcdKind, KIND_ORDER};
 use crate::settings::Settings;
+use crate::ui_kit as kit;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
 use image::RgbImage;
 use std::path::Path;
@@ -665,9 +666,7 @@ impl PumpEditor {
                 ui.horizontal(|ui| {
                     let mut auto = it.color.trim().is_empty();
                     let temp = matches!(it.kind, LcdKind::CpuTemp | LcdKind::GpuTemp);
-                    if ui
-                        .checkbox(
-                            &mut auto,
+                    if kit::toggle(ui, &mut auto,
                             if temp {
                                 "Авто (по нагреву)"
                             } else {
@@ -717,13 +716,13 @@ impl PumpEditor {
 
                 ui.label("");
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut it.bold, "Жирный");
+                    kit::toggle(ui, &mut it.bold, "Жирный");
                     if it.has_label() {
                         let caption = format!("Подпись «{}»", it.label_text());
-                        ui.checkbox(&mut it.label, caption);
+                        kit::toggle(ui, &mut it.label, caption);
                     }
                     if it.kind == LcdKind::Time {
-                        ui.checkbox(&mut it.seconds, "Секунды");
+                        kit::toggle(ui, &mut it.seconds, "Секунды");
                     }
                 });
                 ui.end_row();

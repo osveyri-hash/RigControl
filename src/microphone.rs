@@ -216,12 +216,7 @@ impl MicPanel {
                 Event::Saved(result) => self.save_error = result.err().unwrap_or_default(),
             }
         }
-        ui.ctx()
-            .request_repaint_after(Duration::from_millis(if self.state.is_some() {
-                55
-            } else {
-                300
-            }));
+        crate::liquid::next_frame(ui.ctx(), if self.state.is_some() { 55 } else { 300 });
         let mut refresh = false;
         if let Some(s) = self.state.as_mut() {
             let level = *self.meter.lock().unwrap();
@@ -270,15 +265,13 @@ impl MicPanel {
                     }
                     let f = Features::of(s.model);
                     if f.monitor
-                        && cols[1]
-                            .checkbox(&mut live.monitor, "Слышать себя в наушниках")
+                        && kit::toggle(&mut cols[1], &mut live.monitor, "Слышать себя в наушниках")
                             .changed()
                     {
                         edits.push(Change::Monitor(live.monitor));
                     }
                     if f.noise_cancellation {
-                        if cols[0]
-                            .checkbox(&mut live.noise_cancellation, "Шумоподавление")
+                        if kit::toggle(&mut cols[0], &mut live.noise_cancellation, "Шумоподавление")
                             .changed()
                         {
                             edits.push(Change::NoiseCancellation(live.noise_cancellation));
@@ -316,7 +309,7 @@ impl MicPanel {
                 ui.collapsing("Кольцевая подсветка", |ui| {
                     let before = edits.len();
                     ui.horizontal_wrapped(|ui| {
-                        if ui.checkbox(&mut l.enabled, "Включить").changed() {
+                        if kit::toggle(ui, &mut l.enabled, "Включить").changed() {
                             edits.push(Change::RgbEnabled(l.enabled));
                         }
                         if !l.enabled {
@@ -325,8 +318,7 @@ impl MicPanel {
                         if slider(ui, "Яркость", &mut l.brightness, 100) {
                             edits.push(Change::RgbBrightness(l.brightness));
                         }
-                        if ui
-                            .checkbox(&mut l.linkage, "Гасить при выключении звука")
+                        if kit::toggle(ui, &mut l.linkage, "Гасить при выключении звука")
                             .changed()
                         {
                             edits.push(Change::Linkage(l.linkage));
@@ -368,9 +360,7 @@ impl MicPanel {
                 });
             }
             if (s.tone.is_some() || s.light.is_some())
-                && ui
-                    .checkbox(
-                        &mut s.settings.restore_on_connect,
+                && kit::toggle(ui, &mut s.settings.restore_on_connect,
                         "Восстанавливать обработку и подсветку при подключении",
                     )
                     .changed()
@@ -394,12 +384,17 @@ impl MicPanel {
             }
         } else {
             card(ui, &self.status, |ui| {
-                kit::cap(
+                kit::cap(ui, "Настройки появятся здесь сами, как только микрофон ответит.");
+                ui.add_space(8.);
+                kit::steps(
                     ui,
-                    "Подключите Maono по USB и закройте MAONO Link и отдельную программу PD200X.",
+                    &[
+                        "Подключите Maono по USB.",
+                        "Закройте MAONO Link и PD200X: они занимают микрофон.",
+                    ],
                 );
                 if let Some(since) = self.retry {
-                    refresh = ui.button("Повторить поиск").clicked()
+                    refresh = kit::primary(ui, "Найти микрофон").clicked()
                         || since.elapsed() >= Duration::from_secs(5);
                 } else {
                     ui.spinner();
@@ -493,7 +488,7 @@ fn tone_editor(
                 ];
                 for (i, b) in t.eq.iter_mut().enumerate() {
                     let old = *b;
-                    ui.checkbox(&mut b.enabled, format!("{}", i + 1));
+                    kit::toggle(ui, &mut b.enabled, format!("{}", i + 1));
                     if i < HPF_INDEX {
                         egui::ComboBox::from_id_salt(("filter", i))
                             .width(145.)
@@ -582,7 +577,7 @@ fn tone_editor(
                 (&mut t.limiter, "Лимитер", LIMITER_MIN_DB),
             ]) {
                 let old = *d;
-                ui.checkbox(&mut d.enabled, label);
+                kit::toggle(ui, &mut d.enabled, label);
                 ui.add_enabled(
                     d.enabled,
                     egui::Slider::new(&mut d.threshold_db, min..=0.)

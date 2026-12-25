@@ -171,6 +171,91 @@ pub fn nav_caption(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).font(semibold(11.0)).color(ACCENT));
 }
 
+/// Раздел карточки: заголовок и одна строка о том, что здесь настраивается.
+pub fn section(ui: &mut egui::Ui, title: &str, hint: &str) {
+    h2(ui, title);
+    if !hint.is_empty() {
+        cap(ui, hint);
+    }
+    ui.add_space(8.0);
+}
+
+/// Главная кнопка карточки — розовая, чтобы было видно, с чего начать.
+pub fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(primary_button(text))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+pub fn primary_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text).font(semibold(14.0)).color(INK))
+        .fill(ACCENT)
+        .stroke(Stroke::NONE)
+        .min_size(Vec2::new(0.0, 36.0))
+}
+
+/// Подключить устройство: нумерованные шаги.
+pub fn steps(ui: &mut egui::Ui, steps: &[&str]) {
+    for (i, text) in steps.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
+            let p = ui.painter();
+            p.circle_filled(r.center(), 12.0, ACCENT.gamma_multiply(0.20));
+            p.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                i + 1,
+                semibold(12.5),
+                ACCENT,
+            );
+            ui.add(egui::Label::new(RichText::new(*text).color(TEXT)).wrap());
+        });
+    }
+    ui.add_space(8.0);
+}
+
+/// Переключатель с подписью справа (вместо маленькой галочки).
+pub fn toggle(ui: &mut egui::Ui, value: &mut bool, text: impl Into<String>) -> egui::Response {
+    let text: String = text.into();
+    let gap = if text.is_empty() { 0.0 } else { 10.0 };
+    let wrap = (ui.available_width() - 38.0 - gap).max(60.0);
+    let galley = ui
+        .painter()
+        .layout(text.clone(), FontId::proportional(14.0), TEXT, wrap);
+    let size = Vec2::new(38.0 + gap + galley.size().x, galley.size().y.max(28.0));
+    let (r, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    let on = *value;
+    let enabled = ui.is_enabled();
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &text)
+    });
+    let k = if crate::liquid::motion(ui.ctx()) {
+        ui.ctx().animate_bool(response.id, on)
+    } else {
+        u8::from(on) as f32
+    };
+    let p = ui.painter();
+    let track = Rect::from_min_size(
+        Pos2::new(r.left(), r.center().y - 11.0),
+        Vec2::new(38.0, 22.0),
+    );
+    p.rect(
+        track,
+        11.0,
+        lerp_color(SURFACE2, ACCENT, k),
+        Stroke::new(1.0_f32, if response.hovered() { ACCENT } else { LINE }),
+    );
+    p.circle_filled(track.left_center() + Vec2::new(11.0 + 16.0 * k, 0.0), 8.0, TEXT);
+    p.galley(
+        Pos2::new(track.right() + gap, r.center().y - galley.size().y / 2.0),
+        galley,
+        TEXT,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Стеклянный фон рассчитывается по фактическому размеру карточки.
 pub fn card() -> crate::liquid::Card {
     crate::liquid::Card(egui::Frame::none()

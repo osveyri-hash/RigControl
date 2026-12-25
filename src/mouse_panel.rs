@@ -629,7 +629,7 @@ impl MousePanel {
                         img.as_raw(),
                     );
                     ui.ctx()
-                        .load_texture("mouse-top", ci, egui::TextureOptions::LINEAR)
+                        .load_texture("mouse-top", ci, crate::wallpaper::SMOOTH)
                 });
         }
         let ctx = ui.ctx().clone();
@@ -646,12 +646,18 @@ impl MousePanel {
                 }
                 ui.label(egui::RichText::new("Мышь не найдена").font(kit::semibold(17.0)).color(kit::TEXT));
                 ui.add_space(4.0);
-                kit::cap(ui, "Подключите донгл 2,4 ГГц или кабель и пошевелите мышью. Если открыта M HUB — закройте её: она занимает мышь. По Bluetooth настройки недоступны.");
+                kit::cap(ui, "Настройки появятся здесь сами, как только мышь ответит.");
+                ui.add_space(8.0);
+                kit::steps(ui, &[
+                    "Вставьте донгл 2,4 ГГц или подключите кабель. По Bluetooth настройки недоступны.",
+                    "Закройте M HUB: пока она открыта, мышь занята.",
+                    "Пошевелите мышью и нажмите кнопку ниже.",
+                ]);
                 if !self.info.is_empty() {
                     kit::cap(ui, kit::ellipsize(&self.info, 200));
                 }
                 ui.add_space(10.0);
-                if ui.button("Найти мышь заново").clicked() {
+                if kit::primary(ui, "Найти мышь").clicked() {
                     self.refresh_async(&ctx);
                 }
             });
@@ -1135,8 +1141,7 @@ impl MousePanel {
                 }
             }
             ui.add_space(18.0);
-            if ui
-                .checkbox(&mut self.dpi_separate, "Отдельные настройки X/Y")
+            if kit::toggle(ui, &mut self.dpi_separate, "Отдельные настройки X/Y")
                 .on_hover_text("Своя чувствительность по вертикали — например, для игр с прицелом")
                 .changed()
             {
@@ -1338,7 +1343,7 @@ impl MousePanel {
                             write = true;
                         }
                     });
-                    if ui.checkbox(&mut never, "Отключить спящий режим").changed() {
+                    if kit::toggle(ui, &mut never, "Отключить спящий режим").changed() {
                         self.sleep = if never { 0 } else { self.sleep_last.max(1) };
                         write = true;
                     }

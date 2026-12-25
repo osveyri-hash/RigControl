@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{
-    self, epaint::Mesh, epaint::Vertex, Color32, Pos2, Rect, Shape, TextureHandle, TextureOptions,
+    self, epaint::Mesh, epaint::Vertex, Color32, Pos2, Rect, Shape, TextureHandle,
     Vec2,
 };
 
@@ -78,7 +78,7 @@ impl LedArt {
                     [img.width() as usize, img.height() as usize],
                     img.as_raw(),
                 );
-                Some(ctx.load_texture(format!("ledart-{name}"), c, TextureOptions::LINEAR))
+                Some(ctx.load_texture(format!("ledart-{name}"), c, crate::wallpaper::SMOOTH))
             })
             .clone()
     }

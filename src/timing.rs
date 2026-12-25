@@ -83,7 +83,8 @@ impl Drop for HighResTimer {
     }
 }
 
-/// Спать до момента `deadline` с точностью ~0,1 мс: обычный сон до последних ~1,5 мс, дальше — короткое ожидание.
+/// Спать до момента `deadline` с точностью ~0,1 мс: обычный сон до последних ~0,3 мс, дальше — короткое ожидание
+/// (раньше поток крутился вхолостую целую миллисекунду на каждом кадре и зря грузил процессор).
 pub fn sleep_until(deadline: Instant) {
     loop {
         let now = Instant::now();
@@ -91,8 +92,8 @@ pub fn sleep_until(deadline: Instant) {
             return;
         }
         let left = deadline - now;
-        if left > Duration::from_micros(1500) {
-            std::thread::sleep(left - Duration::from_micros(1000));
+        if left > Duration::from_micros(400) {
+            std::thread::sleep(left - Duration::from_micros(300));
         } else {
             std::thread::yield_now();
         }
