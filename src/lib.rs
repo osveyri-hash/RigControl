@@ -39,6 +39,7 @@ pub mod color;
 pub mod color_wheel;
 pub mod cooler;
 pub mod device;
+pub mod diag;
 #[cfg(feature = "gui")]
 pub mod device_art;
 pub mod dongle;
@@ -46,6 +47,7 @@ pub mod effects;
 pub mod fan_curve;
 pub mod fans;
 pub mod gif_light;
+pub mod hid;
 pub mod host;
 pub mod kb_light;
 #[cfg(feature = "gui")]

@@ -79,7 +79,7 @@ fn read_all() -> Result<Snap, String> {
 }
 
 fn open() -> Result<(McMouse, Option<MouseStatus>), String> {
-    let api = hidapi::HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
+    let api = crate::hid::mouse()?;
     match McMouse::find(&api) {
         (Some(x), _) => Ok(x),
         (None, info) => Err(info),

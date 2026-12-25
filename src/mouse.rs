@@ -214,6 +214,9 @@ pub fn dpi_command(
     data
 }
 
+/// Производители из [`is_candidate`].
+pub const VENDORS: [u16; 4] = [0x5253, 0x3837, 0x41E4, 0x0BDA];
+
 fn is_candidate(vid: u16, pid: u16, usage_page: u16) -> bool {
     (vid == 0x5253
         || (vid == 0x3837 && MCHOSE_PIDS.contains(&pid))

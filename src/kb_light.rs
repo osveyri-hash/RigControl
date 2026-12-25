@@ -163,7 +163,7 @@ impl Drop for KbLight {
 /// Кабель AK820 Pro (интерфейс команд 0xFF13) сейчас подключён. None — проверить не удалось
 /// (как null у IsWiredPresent в C#): тогда текущее подключение не трогаем.
 fn cable_present() -> Option<bool> {
-    hidapi::HidApi::new()
+    crate::hid::keyboard()
         .map(|api| {
             api.device_list().any(|i| {
                 i.vendor_id() == protocol::VENDOR_ID
@@ -622,7 +622,8 @@ impl Worker {
                 None => {}
             }
             if !matches!(self.run, Some(Run::Live(_)))
-                && self.probe_at.elapsed() >= Duration::from_secs(3)
+                // На связи — реже: пропажу кабеля всё равно покажет первая же запись.
+                && self.probe_at.elapsed() >= Duration::from_secs(if self.kb.is_some() { 10 } else { 3 })
             {
                 self.probe_at = Instant::now();
                 self.watch_link();
@@ -635,8 +636,7 @@ impl Worker {
         if self.kb.is_some() {
             return true;
         }
-        let r = hidapi::HidApi::new()
-            .map_err(|e| format!("hidapi: {e}"))
+        let r = crate::hid::keyboard()
             .and_then(|api| Keyboard::open(&api));
         match r {
             Ok(kb) => {

@@ -79,11 +79,44 @@ pub fn fan_target(mode: i32, percent: i32, curve: &[(f64, f64)], temp: Option<f6
     Some(value.clamp(f64::from(FAN_MIN_PERCENT), 100.0))
 }
 
-/// Вниз — плавно (не больше 3 % за шаг), вверх — сразу.
+/// На сколько процентов цель должна уйти, чтобы вентилятор вообще сменил скорость.
+const DEAD_BAND: f64 = 2.0;
+/// Вверх и вниз за секунду, %. Раньше вверх было сразу, а вниз по 3 %: каждый всплеск температуры
+/// слышался как «разогнался и несколько секунд замедляется».
+const UP: f64 = 6.0;
+const DOWN: f64 = 1.5;
+
+/// Плавно к цели; мелкие колебания не слышны. Цель 100 % (от 90 °C) ставится сразу.
 pub fn smooth(target: Option<f64>, last: Option<f64>) -> Option<f64> {
     match (target, last) {
-        (Some(t), Some(l)) if t < l => Some(t.max(l - 3.0)),
+        (Some(t), Some(_)) if t >= 100.0 => Some(t),
+        (Some(t), Some(l)) if (t - l).abs() < DEAD_BAND => Some(l),
+        (Some(t), Some(l)) => Some(t.clamp(l - DOWN, l + UP)),
         _ => target,
+    }
+}
+
+/// Температура CPU для кривых. Ryzen прыгает на 10–15 °C за секунду от любой мелочи, поэтому берём
+/// середину последних 5 замеров и усредняем. От 90 °C — настоящее значение, без задержки.
+#[derive(Default)]
+pub struct TempFilter {
+    recent: std::collections::VecDeque<f64>,
+    value: Option<f64>,
+}
+
+impl TempFilter {
+    pub fn push(&mut self, raw: Option<f64>) -> Option<f64> {
+        let raw = raw.filter(|t| t.is_finite())?;
+        if self.recent.len() >= 5 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(raw);
+        let mut sorted: Vec<f64> = self.recent.iter().copied().collect();
+        sorted.sort_by(f64::total_cmp);
+        let middle = sorted[sorted.len() / 2];
+        let value = self.value.map_or(middle, |v| v + (middle - v) * 0.3);
+        self.value = Some(value);
+        Some(if raw >= 90.0 { raw } else { value })
     }
 }
 
@@ -202,6 +235,8 @@ fn worker(shared: &Mutex<Shared>, stop: &AtomicBool) {
     let mut previous: Option<FanConfig> = None;
     let mut applied = false;
     let mut ids: Vec<String> = Vec::new();
+    let mut filter = TempFilter::default();
+    let mut stolen: BTreeMap<String, u8> = BTreeMap::new();
     while !stop.load(Ordering::Relaxed) {
         let (config, current, page) = {
             let sh = lock(shared);
@@ -222,7 +257,7 @@ fn worker(shared: &Mutex<Shared>, stop: &AtomicBool) {
             previous = Some(config.clone());
         }
         if page || applied || config.any_manual() {
-            let state = tick(&config, &mut last, &mut applied, &mut ids);
+            let state = tick(&config, &mut last, &mut applied, &mut ids, &mut filter, &mut stolen);
             lock(shared).state = state;
         } else {
             lock(shared).state.active = false;
@@ -246,6 +281,8 @@ fn tick(
     last: &mut BTreeMap<String, f64>,
     applied: &mut bool,
     ids: &mut Vec<String>,
+    filter: &mut TempFilter,
+    stolen: &mut BTreeMap<String, u8>,
 ) -> FanState {
     let mut st = FanState {
         active: true,
@@ -268,13 +305,32 @@ fn tick(
     st.cpu_temp = r.cpu_temp;
     let fans = r.fans.unwrap_or_default();
 
+    let temp = filter.push(r.cpu_temp);
+    // На разъёме не та скорость, что просили: три раза подряд — уже не случайность.
+    for f in &fans {
+        let off = match (f.controlled, f.percent, last.get(&f.id)) {
+            (true, Some(now), Some(want)) => (now - want).abs() > 8.0,
+            _ => false,
+        };
+        let n = stolen.entry(f.id.clone()).or_default();
+        *n = if off { n.saturating_add(1) } else { 0 };
+        if *n == 3 {
+            crate::diag::event(format!(
+                "{}: просили {:.0} %, на разъёме {:.0} %. Скорость меняет кто-то ещё (BIOS, Armoury Crate, Fan Control)",
+                f.name,
+                last.get(&f.id).copied().unwrap_or_default(),
+                f.percent.unwrap_or_default()
+            ));
+        }
+    }
+
     let mut targets = BTreeMap::new();
     for f in &fans {
         let target = fan_target(
             config.mode(&f.id),
             config.percent(&f.id),
             &config.curve(&f.id),
-            r.cpu_temp,
+            temp,
         );
         let target = smooth(target, last.get(&f.id).copied());
         match target {
@@ -292,6 +348,21 @@ fn tick(
             st.error = Some(e);
         }
     }
+    crate::diag::fans(format!(
+        "CPU {} (сглажено {}) | {}",
+        r.cpu_temp.map_or("—".into(), |t| format!("{t:.1}")),
+        temp.map_or("—".into(), |t| format!("{t:.1}")),
+        fans.iter()
+            .map(|f| format!(
+                "{} {:.0} об/мин, на разъёме {:.0} %, просим {}",
+                f.name,
+                f.rpm.unwrap_or_default(),
+                f.percent.unwrap_or_default(),
+                targets.get(&f.id).copied().flatten().map_or("BIOS".into(), |v| format!("{v:.1} %"))
+            ))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    ));
     *applied = targets.values().any(Option::is_some);
     *ids = fans.iter().map(|f| f.id.clone()).collect();
     st.fans = fans;
@@ -316,9 +387,30 @@ mod tests {
     }
 
     #[test]
-    fn smooth_down_only() {
-        assert_eq!(smooth(Some(40.0), Some(60.0)), Some(57.0));
-        assert_eq!(smooth(Some(80.0), Some(60.0)), Some(80.0));
+    fn jumpy_ryzen_temperature_does_not_reach_the_fan() {
+        // Кривая из settings.json: 62 °C → 33 %, 67 → 39, 82 → 52. Всплеск раз в 3 секунды.
+        let curve = [(25.0, 33.0), (62.0, 33.0), (67.0, 39.0), (82.0, 52.0), (100.0, 57.0)];
+        let (mut filter, mut last) = (TempFilter::default(), None);
+        let mut speeds = Vec::new();
+        for s in 0..60 {
+            let raw = if s % 3 == 0 { 78.0 } else { 55.0 };
+            let target = fan_target(6, 60, &curve, filter.push(Some(raw)));
+            last = smooth(target, last);
+            if s > 10 {
+                speeds.push(last.unwrap());
+            }
+        }
+        let (lo, hi) = speeds.iter().fold((100.0_f64, 0.0_f64), |a, v| (a.0.min(*v), a.1.max(*v)));
+        assert!(hi - lo < 0.5, "скорость гуляет: {lo}…{hi}");
+        assert_eq!(filter.push(Some(95.0)), Some(95.0), "перегрев без задержки");
+    }
+
+    #[test]
+    fn smooth_both_ways() {
+        assert_eq!(smooth(Some(40.0), Some(60.0)), Some(58.5));
+        assert_eq!(smooth(Some(80.0), Some(60.0)), Some(66.0));
+        assert_eq!(smooth(Some(61.0), Some(60.0)), Some(60.0));
+        assert_eq!(smooth(Some(100.0), Some(60.0)), Some(100.0));
         assert_eq!(smooth(None, Some(60.0)), None);
         assert_eq!(smooth(Some(40.0), None), Some(40.0));
     }

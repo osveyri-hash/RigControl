@@ -86,6 +86,13 @@ pub struct ArgbConfig {
     pub keyboard_stand_in: Option<(i32, i32, i32)>,
     /// «Радуга» у бегущей волны (ArgbRainbow в C#): выключена — волна из трёх своих цветов.
     pub rainbow: bool,
+    /// «Как клавиатура»: вентиляторы собраны справа налево — развернуть.
+    pub reverse: bool,
+}
+
+/// Эффекты, у которых полоса бежит через всю клавиатуру.
+fn runs_across(mode: i32) -> bool {
+    matches!(mode, 6 | 10 | 11 | 16 | 18 | 19) || mode == effects::FLOW
 }
 
 impl Default for ArgbConfig {
@@ -101,6 +108,7 @@ impl Default for ArgbConfig {
             fans: 3,
             keyboard_stand_in: None,
             rainbow: true,
+            reverse: false,
         }
     }
 }
@@ -429,6 +437,9 @@ impl Renderer {
                 self.last_t = t;
                 let follow = 1.0 - 0.65_f64.powf(dt / 0.033);
                 let effect = crate::light_mirror::active_effect_mode();
+                let across = effect
+                    .or_else(crate::light_mirror::custom_mode)
+                    .is_some_and(runs_across);
                 let squeeze = if effect == Some(9) { 0.25 } else { 1.0 };
                 let table = if effect.is_none() {
                     crate::light_mirror::display().map(|d| d.0)
@@ -438,6 +449,10 @@ impl Renderer {
                 let sm = &mut self.smooth;
                 for i in 0..leds {
                     let (x, y) = s.position(i);
+                    // Верх и низ кольца — одного цвета: иначе из-за скоса полос кажется, что свет
+                    // сходится к центру вентилятора, а не идёт слева направо, как на клавишах.
+                    let y = if across { 0.5 } else { y };
+                    let x = if c.reverse { 1.0 - x } else { x };
                     // Свой радужный эффект — прямо в точке светодиода, без сглаживания: ровно в такт.
                     if let Some(k) = crate::light_mirror::custom_sample(x, y, s.ring(i)) {
                         let k = (f(k.0), f(k.1), f(k.2));
@@ -472,6 +487,28 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rolling_light_goes_left_to_right_on_every_fan() {
+        // «Перекат», радуга, направление 0 — как в настройках клавиатуры.
+        crate::light_mirror::effect(11, 255, 255, 255, true, 5, 2, 0, true);
+        let c = ArgbConfig { mode: ArgbMode::Keyboard, leds: 30, fans: 3, ..Default::default() };
+        let (mut r, mut rgb) = (Renderer::new(), vec![0u8; 90]);
+        for i in 0..40 {
+            r.render(&c, f64::from(i) * 0.05, f64::NAN, &mut rgb);
+        }
+        let s = KeyboardSampler::new(30, 3);
+        let at = |i: usize| (rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+        for i in 0..30 {
+            for j in 0..30 {
+                if (s.position(i).0 - s.position(j).0).abs() < 1e-9 {
+                    let (a, b) = (at(i), at(j));
+                    let near = |x: u8, y: u8| x.abs_diff(y) < 12;
+                    assert!(near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2), "верх и низ: {a:?} {b:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn rounding_is_bankers_like_csharp() {

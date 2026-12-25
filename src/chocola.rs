@@ -39,7 +39,7 @@ impl Maono {
         let wake = ctx.clone();
         std::thread::spawn(move || {
             use pd200x_core::{model::MicModel, protocol};
-            let model = hidapi::HidApi::new().ok().and_then(|api| {
+            let model = rigcontrol_core::hid::api(&[protocol::VENDOR_ID]).ok().and_then(|api| {
                 api.device_list()
                     .find(|d| {
                         d.vendor_id() == protocol::VENDOR_ID

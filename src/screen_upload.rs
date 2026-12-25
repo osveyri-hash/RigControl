@@ -39,7 +39,7 @@ impl ScreenUpload {
             let result = (|| -> Result<String, String> {
                 let count = frames.len().min(protocol::MAX_FRAMES);
                 let blob = protocol::screen_blob(&frames).map_err(|e| e.to_string())?;
-                let api = hidapi::HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
+                let api = crate::hid::keyboard()?;
                 let dev = Ak820Device::open(&api).map_err(|e| {
                     format!("{e}\nКартинки на экран заливаются только по кабелю USB-C.")
                 })?;
