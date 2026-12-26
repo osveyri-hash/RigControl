@@ -33,6 +33,7 @@ use rigcontrol_core::service_link;
 use rigcontrol_core::settings::{self, Settings};
 use rigcontrol_core::system_panel::SystemPanel;
 use rigcontrol_core::ui_kit as kit;
+use rigcontrol_core::updater::{self, Updater};
 use rigcontrol_core::{autostart, lcdscene, logfile, protocol, telemetry, wallpaper};
 
 const ARGB_MODES: &[(i32, &str)] = &[
@@ -260,6 +261,9 @@ struct App {
     quitting: bool,
     quit_ack: Option<std::sync::mpsc::Sender<()>>,
     tray_level: Option<u8>,
+    updater: Updater,
+    /// Скачанная версия: ставится при выходе, когда устройства отпущены.
+    staged: Option<updater::Staged>,
 }
 
 enum WindowAction {
@@ -469,6 +473,8 @@ impl App {
             quitting: false,
             quit_ack: None,
             tray_level: None,
+            updater: Updater::default(),
+            staged: None,
         };
 
         app.refresh_autostart();
@@ -2162,8 +2168,71 @@ impl App {
         kit::block(&mut cols[1], "О программе", |ui| {
             kit::h2(ui, concat!("RigControl ", env!("CARGO_PKG_VERSION")));
             kit::cap(ui, memory::label());
+            ui.add_space(8.);
+            self.app_update(ui);
         });
         kit::join(ui, cols);
+    }
+
+    /// «Проверить обновления»: новая версия скачивается и ставится сама.
+    fn app_update(&mut self, ui: &mut egui::Ui) {
+        use updater::State;
+        let ctx = ui.ctx().clone();
+        let wake = move || ctx.request_repaint();
+        let state = self.updater.state();
+        match &state {
+            State::Found(release) => {
+                kit::h2(ui, &format!("Вышла версия {}", release.version));
+                if !release.notes.is_empty() {
+                    kit::cap(ui, release.notes.clone());
+                }
+                ui.add_space(4.);
+                if kit::main_button(ui, Icon::Reload, "Обновить", true).clicked() {
+                    self.updater.download(release.clone(), wake);
+                }
+                kit::cap(ui, "Программа скачает новую версию и сама перезапустится. Настройки останутся.");
+            }
+            State::Loading { done, total } => {
+                let part = *done as f32 / (*total).max(1) as f32;
+                ui.add(egui::ProgressBar::new(part).text(format!("Скачиваю: {:.0} %", part * 100.)));
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+            }
+            State::Ready(_) => {
+                kit::cap(ui, "Скачано. Сейчас программа перезапустится.");
+            }
+            State::Idle | State::Checking | State::Latest | State::Failed(_) => {
+                let busy = matches!(state, State::Checking);
+                let text = if busy { "Проверяю…" } else { "Проверить обновления" };
+                if kit::icon_button(ui, Icon::Reload, text, !busy).clicked() {
+                    self.updater.check(wake);
+                }
+                match &state {
+                    State::Latest => {
+                        kit::cap(ui, "У вас последняя версия.");
+                    }
+                    State::Failed(e) => {
+                        kit::cap(ui, format!("Не получилось: {e}."));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Обновление скачано — выходим, чтобы заменить файлы. Заливку картинки на клавиатуру не прерываем,
+    /// а скрытое окно не трогаем: выход дождётся, пока его откроют.
+    fn poll_update(&mut self) {
+        let uploading = self
+            .scr_upload
+            .as_ref()
+            .is_some_and(|u| matches!(u.state(), UploadState::Running { .. }));
+        if self.hidden || self.quitting || uploading {
+            return;
+        }
+        if let Some(staged) = self.updater.take_ready() {
+            self.staged = Some(staged);
+            self.quitting = true;
+        }
     }
 
     /// Архив — в «Загрузки», сразу выделенным в проводнике.
@@ -3085,6 +3154,9 @@ impl Drop for App {
         self.kb.shutdown();
         self.fans.shutdown();
         rigcontrol_core::lhm::shutdown();
+        if let Some(staged) = self.staged.take() {
+            staged.finish();
+        }
         if let Some(ack) = self.quit_ack.take() {
             let _ = ack.send(());
         }
@@ -3108,6 +3180,7 @@ impl eframe::App for App {
                 }
             }
         }
+        self.poll_update();
         let close = ctx.input(|i| i.viewport().close_requested());
         if self.quitting || (close && (!self.s.close_to_tray || self.tray.is_none())) {
             self.quitting = true;
@@ -3351,6 +3424,13 @@ fn main() -> Result<(), eframe::Error> {
     if background && service_link::running() {
         return Ok(());
     }
+    // Прежняя версия запускает новую перед самым выходом: ждём, пока она освободит устройства.
+    let updated = std::env::args().any(|a| a == updater::DONE_ARG);
+    let update_failed = std::env::args().any(|a| a == updater::FAILED_ARG);
+    if updated || update_failed {
+        single_instance::wait_free(Duration::from_secs(20));
+    }
+    updater::cleanup();
     // Вторая копия не открывается: просим уже запущенную показать окно и выходим.
     let lock = match single_instance::acquire() {
         Instance::First(l) => l,
@@ -3410,7 +3490,13 @@ fn main() -> Result<(), eframe::Error> {
                     }
                 });
             }
-            Ok(Box::new(App::new(tray, rx, background)))
+            let mut app = App::new(tray, rx, background);
+            if updated {
+                app.msg = concat!("Готово, теперь это версия ", env!("CARGO_PKG_VERSION"), ".").into();
+            } else if update_failed {
+                app.msg = "Обновить не получилось, осталась прежняя версия. Причина есть в «Собрать логи».".into();
+            }
+            Ok(Box::new(app))
         }),
     )
 }
