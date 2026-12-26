@@ -77,13 +77,20 @@ pub struct Hidraw {
     reader: Mutex<HidDevice>,
     writer: Mutex<HidDevice>,
     numbered: bool,
-    _api: Mutex<HidApi>,
 }
+
+/// The collection that answered last time: it is tried first, so the next visit loses no time on the others.
+static LAST: Mutex<Option<CString>> = Mutex::new(None);
 
 impl Hidraw {
     /// Opens the microphone if it is plugged in.
     pub fn open_system() -> Result<(Hidraw, MicModel)> {
         let api = HidApi::new().map_err(|e| Error::Io(io::Error::new(io::ErrorKind::Other, e.to_string())))?;
+        Self::open_in(&api)
+    }
+
+    /// The same with a device list that is already there.
+    pub fn open_in(api: &HidApi) -> Result<(Hidraw, MicModel)> {
         // Windows lists every top-level HID collection of the microphone as its own device.
         let mut found: Vec<(CString, u16, u16)> = api
             .device_list()
@@ -94,7 +101,8 @@ impl Hidraw {
             return Err(Error::NotFound);
         }
         // Vendor-defined usage pages first: the register protocol lives there.
-        found.sort_by_key(|(_, _, page)| *page < 0xFF00);
+        let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        found.sort_by_key(|(path, _, page)| (last.as_ref() != Some(path), *page < 0xFF00));
 
         let mut fallback: Option<(HidDevice, HidDevice, MicModel)> = None;
         let mut chosen: Option<(HidDevice, HidDevice, MicModel)> = None;
@@ -110,6 +118,7 @@ impl Hidraw {
                 }
             };
             if answers(&reader, &writer, numbered) {
+                *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
                 chosen = Some((reader, writer, model));
                 break;
             }
@@ -123,7 +132,6 @@ impl Hidraw {
                     reader: Mutex::new(reader),
                     writer: Mutex::new(writer),
                     numbered: model != MicModel::Pd300x,
-                    _api: Mutex::new(api),
                 },
                 model,
             )),

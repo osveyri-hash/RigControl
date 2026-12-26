@@ -67,7 +67,7 @@ impl ArgbMode {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ArgbConfig {
     pub mode: ArgbMode,
     pub color: Rgb,

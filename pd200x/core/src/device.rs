@@ -96,6 +96,12 @@ impl Device {
         Ok(Device::with_model(Box::new(hidraw), model))
     }
 
+    /// The same with a device list that is already there: no new walk over every HID device.
+    pub fn open_in(api: &hidapi::HidApi) -> Result<Device> {
+        let (hidraw, model) = crate::transport::Hidraw::open_in(api)?;
+        Ok(Device::with_model(Box::new(hidraw), model))
+    }
+
     pub fn model(&self) -> MicModel {
         self.model
     }

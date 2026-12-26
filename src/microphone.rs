@@ -1,4 +1,6 @@
 //! One USB session per visit to the microphone tab. No HID calls on the UI thread.
+//! Главное (громкость, шум) показывается сразу после первых ответов, эквалайзер и кольцо дочитываются
+//! следом. При возврате на вкладку видно прошлое состояние, пока микрофон не ответит заново.
 use crate::icons::Icon;
 use crate::ui_kit as kit;
 use eframe::egui::{self, Ui};
@@ -24,6 +26,8 @@ struct State {
     light: Option<Lighting>,
     settings: Settings,
     warning: String,
+    /// Эквалайзер и кольцо ещё читаются.
+    reading: bool,
 }
 
 struct Edit {
@@ -37,16 +41,36 @@ const LISTEN: Duration = Duration::from_secs(5);
 
 enum Event {
     Ready(Box<State>),
+    Sound(Box<Sound>),
     Live(LiveState, usize),
     Failed(String),
     Saved(Result<(), String>),
     Heard(Vec<f32>),
 }
 
-fn connect(device: &Device, settings: Settings) -> pd200x_core::Result<State> {
+/// Эквалайзер и кольцо: их читать дольше всего.
+struct Sound {
+    tone: Option<Tone>,
+    light: Option<Lighting>,
+    warning: String,
+}
+
+/// Первые ответы микрофона: громкость, шум, наушники.
+fn read_main(device: &Device, settings: Settings) -> pd200x_core::Result<State> {
+    Ok(State {
+        model: device.model(),
+        live: device.read_live()?,
+        tone: None,
+        light: None,
+        settings,
+        warning: String::new(),
+        reading: true,
+    })
+}
+
+fn read_sound(device: &Device, settings: &Settings) -> pd200x_core::Result<Sound> {
     let model = device.model();
     let features = Features::of(model);
-    let live = device.read_live()?;
     let mut warning = String::new();
     if settings.restore_on_connect {
         let mut batch = Vec::new();
@@ -68,7 +92,7 @@ fn connect(device: &Device, settings: Settings) -> pd200x_core::Result<State> {
     let tone = if features.eq {
         match device.read_tone() {
             Ok(mut t) => {
-                t.source = presets::detect(&t.eq, &settings);
+                t.source = presets::detect(&t.eq, settings);
                 Some(t)
             }
             Err(e) => {
@@ -90,25 +114,30 @@ fn connect(device: &Device, settings: Settings) -> pd200x_core::Result<State> {
     } else {
         None
     };
-    Ok(State {
-        model,
-        live,
-        tone,
-        light,
-        settings,
-        warning,
-    })
+    Ok(Sound { tone, light, warning })
 }
+
+/// Вкладку закрыли и тут же открыли: новый сеанс ждёт, пока прошлый отпустит микрофон.
+static SESSION: Mutex<()> = Mutex::new(());
 
 fn run(
     tx: &Sender<Event>,
     rx: Receiver<Edit>,
     meter: Arc<Mutex<Level>>,
 ) -> pd200x_core::Result<()> {
-    let device = Device::open_system()?;
+    let _session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    // Готовый список устройств из запаса: полный обход всех HID-устройств ПК занимает заметное время.
+    let api = crate::hid::api(&[pd200x_core::protocol::VENDOR_ID])
+        .map_err(|e| Error::Io(std::io::Error::other(e)))?;
+    let device = Device::open_in(&api)?;
+    drop(api);
     let dir = store::system_config_dir().ok_or_else(|| Error::InvalidValue("APPDATA".into()))?;
-    let state = connect(&device, store::load(&dir)?)?;
+    let settings = store::load(&dir)?;
+    let state = read_main(&device, settings.clone())?;
     if tx.send(Event::Ready(Box::new(state))).is_err() {
+        return Ok(());
+    }
+    if tx.send(Event::Sound(Box::new(read_sound(&device, &settings)?))).is_err() {
         return Ok(());
     }
     let mut last = Instant::now();
@@ -166,14 +195,51 @@ pub struct MicPanel {
     scene_name: String,
     listening: Option<Instant>,
     found: Option<Result<calibrate::Proposal, String>>,
+    /// Звук, кольцо или сцену уже меняли в этом сеансе: прочитанное раньше правки не важно.
+    sound_touched: bool,
+    /// Вкладка закрыта, микрофон отпущен.
+    paused: bool,
 }
 
 impl Default for MicPanel {
     fn default() -> Self {
+        let mut panel = Self::offline().0;
+        panel.connect();
+        panel
+    }
+}
+
+impl MicPanel {
+    /// Панель без микрофона и концы её каналов.
+    fn offline() -> (Self, Receiver<Edit>, Sender<Event>) {
         let (tx, commands) = mpsc::channel();
         let (events, rx) = mpsc::channel();
-        let meter = Arc::new(Mutex::new(Level::SILENT));
-        let shared = meter.clone();
+        let panel = Self {
+            tx,
+            rx,
+            meter: Arc::new(Mutex::new(Level::SILENT)),
+            state: None,
+            sent: 0,
+            status: "Поиск микрофона по USB…".into(),
+            retry: None,
+            name: String::new(),
+            dirty: false,
+            save_error: String::new(),
+            scene_name: String::new(),
+            listening: None,
+            found: None,
+            sound_touched: false,
+            paused: false,
+        };
+        (panel, commands, events)
+    }
+
+    /// Начать сеанс. Прошлое состояние остаётся на экране до ответа микрофона.
+    fn connect(&mut self) {
+        let state = self.state.take();
+        let (panel, commands, events) = Self::offline();
+        *self = Self { state, ..panel };
+        let shared = self.meter.clone();
         std::thread::spawn(move || {
             if let Err(e) = run(&events, commands, shared) {
                 let text = match e {
@@ -185,20 +251,63 @@ impl Default for MicPanel {
                 let _ = events.send(Event::Failed(text));
             }
         });
-        Self {
-            tx,
-            rx,
-            meter,
-            state: None,
-            sent: 0,
-            status: "Поиск микрофона по USB…".into(),
-            retry: None,
-            name: String::new(),
-            dirty: false,
-            save_error: String::new(),
-            scene_name: String::new(),
-            listening: None,
-            found: None,
+    }
+
+    /// Уйти со вкладки: отпустить микрофон, но помнить, что на нём выставлено.
+    pub fn pause(&mut self) {
+        let mut state = self.state.take();
+        // Непринятую правку эквалайзера не запоминаем: на микрофоне её нет.
+        if self.dirty {
+            state = None;
+        }
+        *self = Self { state, paused: true, ..Self::offline().0 };
+    }
+
+    fn on_event(&mut self, event: Event, dragging: bool) {
+        match event {
+            Event::Ready(mut new) => {
+                if let Some(old) = self.state.take() {
+                    if old.model == new.model {
+                        (new.tone, new.light) = (old.tone, old.light);
+                        // Правка уже в очереди, микрофон ответил до неё.
+                        if self.sent > 0 || dragging {
+                            new.live = old.live;
+                            new.settings = old.settings;
+                        }
+                    }
+                }
+                self.state = Some(new);
+            }
+            Event::Sound(sound) => {
+                if let Some(s) = &mut self.state {
+                    s.reading = false;
+                    s.warning = sound.warning;
+                    let empty = s.tone.is_none() && s.light.is_none();
+                    if empty || !(self.sound_touched || self.dirty || dragging) {
+                        (s.tone, s.light) = (sound.tone, sound.light);
+                    }
+                }
+            }
+            Event::Live(live, count) if count == self.sent && !dragging => {
+                if let Some(s) = &mut self.state {
+                    s.live = live
+                }
+            }
+            Event::Live(..) => {}
+            Event::Failed(msg) => {
+                self.state = None;
+                self.status = msg;
+                self.retry = Some(Instant::now());
+            }
+            Event::Heard(values) => {
+                self.listening = None;
+                let gain = self.state.as_ref().map_or(0, |s| s.live.gain);
+                self.found = Some(calibrate::propose(&values, gain, 0.).map_err(|e| match e {
+                    Error::NoVoice => "Голоса не слышно. Говорите обычным тоном прямо в микрофон.".into(),
+                    e => e.to_string(),
+                }));
+            }
+            Event::Saved(result) => self.save_error = result.err().unwrap_or_default(),
         }
     }
 }
@@ -215,32 +324,14 @@ fn scene_now(s: &State, name: &str) -> Scene {
 
 impl MicPanel {
     pub fn ui(&mut self, ui: &mut Ui) {
-        while let Ok(event) = self.rx.try_recv() {
-            match event {
-                Event::Ready(s) => self.state = Some(s),
-                Event::Live(live, count) if count == self.sent && !ui.ctx().is_using_pointer() => {
-                    if let Some(s) = &mut self.state {
-                        s.live = live
-                    }
-                }
-                Event::Live(..) => {}
-                Event::Failed(msg) => {
-                    self.state = None;
-                    self.status = msg;
-                    self.retry = Some(Instant::now());
-                }
-                Event::Heard(values) => {
-                    self.listening = None;
-                    let gain = self.state.as_ref().map_or(0, |s| s.live.gain);
-                    self.found = Some(calibrate::propose(&values, gain, 0.).map_err(|e| match e {
-                        Error::NoVoice => "Голоса не слышно. Говорите обычным тоном прямо в микрофон.".into(),
-                        e => e.to_string(),
-                    }));
-                }
-                Event::Saved(result) => self.save_error = result.err().unwrap_or_default(),
-            }
+        if self.paused {
+            self.connect();
         }
-        crate::liquid::next_frame(ui.ctx(), if self.state.is_some() { 55 } else { 300 });
+        let dragging = ui.ctx().is_using_pointer();
+        while let Ok(event) = self.rx.try_recv() {
+            self.on_event(event, dragging);
+        }
+        crate::liquid::next_frame(ui.ctx(), if self.retry.is_none() { 55 } else { 300 });
         let mut refresh = false;
         if let Some(s) = self.state.as_mut() {
             let level = *self.meter.lock().unwrap();
@@ -344,54 +435,66 @@ impl MicPanel {
                     }
                 });
             }
-            kit::block(&mut cols[0], "Сцены", |ui| {
-                kit::cap(ui, "Запоминает усиление, шум, звук и кольцо под одним именем.");
-                let now = scene_now(s, "");
-                let active = scenes::active(&s.settings.scenes, &now).map(|x| x.id.clone());
-                let at = s.settings.scenes.iter().position(|x| Some(&x.id) == active.as_ref());
-                let names: Vec<String> = s.settings.scenes.iter().map(|x| x.name.clone()).collect();
-                if !names.is_empty() {
-                    if let Some(i) = kit::segments(ui, &names, at) {
-                        let scene = s.settings.scenes[i].clone();
-                        edits.extend(scenes::changes(&scene));
-                        s.live.gain = scene.gain;
-                        s.live.noise_cancellation = scene.noise_cancellation;
-                        s.live.nc_strength = scene.nc_strength;
-                        if scene.tone.is_some() && s.tone.is_some() {
-                            s.tone = scene.tone;
-                            s.settings.tone = s.tone.clone();
-                            self.dirty = false;
-                        }
-                        if scene.lighting.is_some() && s.light.is_some() {
-                            s.light = scene.lighting;
-                            s.settings.lighting = s.light;
-                        }
-                        save = true;
-                    }
-                }
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.scene_name)
-                            .hint_text("Игра, стрим…")
-                            .char_limit(32)
-                            .desired_width((ui.available_width() - 190.).max(60.)),
-                    );
-                    let name = self.scene_name.trim().to_string();
-                    if kit::icon_button(ui, Icon::Save, "Запомнить", !name.is_empty() && !self.dirty).clicked() {
-                        let scene = scene_now(s, &name);
-                        scenes::save(&mut s.settings.scenes, scene);
-                        self.scene_name.clear();
-                        save = true;
-                    }
-                    if kit::icon_button(ui, Icon::Trash, "", at.is_some())
-                        .on_hover_text("Удалить включённую сцену")
-                        .clicked()
-                    {
-                        s.settings.scenes.retain(|x| Some(&x.id) != active.as_ref());
-                        save = true;
-                    }
+            // Сцена меняет звук и кольцо сразу, поэтому ждём, пока они прочитаны.
+            let waiting = s.reading && s.tone.is_none() && s.light.is_none();
+            if waiting && (features.eq || features.lighting) {
+                kit::block(&mut cols[1], "Звук", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        kit::cap(ui, "Читаю эквалайзер и кольцо…");
+                    });
                 });
-            });
+            }
+            if !waiting {
+                kit::block(&mut cols[0], "Сцены", |ui| {
+                    kit::cap(ui, "Запоминает усиление, шум, звук и кольцо под одним именем.");
+                    let now = scene_now(s, "");
+                    let active = scenes::active(&s.settings.scenes, &now).map(|x| x.id.clone());
+                    let at = s.settings.scenes.iter().position(|x| Some(&x.id) == active.as_ref());
+                    let names: Vec<String> = s.settings.scenes.iter().map(|x| x.name.clone()).collect();
+                    if !names.is_empty() {
+                        if let Some(i) = kit::segments(ui, &names, at) {
+                            let scene = s.settings.scenes[i].clone();
+                            edits.extend(scenes::changes(&scene));
+                            s.live.gain = scene.gain;
+                            s.live.noise_cancellation = scene.noise_cancellation;
+                            s.live.nc_strength = scene.nc_strength;
+                            if scene.tone.is_some() && s.tone.is_some() {
+                                s.tone = scene.tone;
+                                s.settings.tone = s.tone.clone();
+                                self.dirty = false;
+                            }
+                            if scene.lighting.is_some() && s.light.is_some() {
+                                s.light = scene.lighting;
+                                s.settings.lighting = s.light;
+                            }
+                            save = true;
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.scene_name)
+                                .hint_text("Игра, стрим…")
+                                .char_limit(32)
+                                .desired_width((ui.available_width() - 190.).max(60.)),
+                        );
+                        let name = self.scene_name.trim().to_string();
+                        if kit::icon_button(ui, Icon::Save, "Запомнить", !name.is_empty() && !self.dirty).clicked() {
+                            let scene = scene_now(s, &name);
+                            scenes::save(&mut s.settings.scenes, scene);
+                            self.scene_name.clear();
+                            save = true;
+                        }
+                        if kit::icon_button(ui, Icon::Trash, "", at.is_some())
+                            .on_hover_text("Удалить включённую сцену")
+                            .clicked()
+                        {
+                            s.settings.scenes.retain(|x| Some(&x.id) != active.as_ref());
+                            save = true;
+                        }
+                    });
+                });
+            }
             if let Some(t) = &mut s.tone {
                 kit::block(&mut cols[1], "Звук", |ui| {
                     let (apply, changed) =
@@ -421,6 +524,17 @@ impl MicPanel {
             kit::join(ui, cols);
             if !edits.is_empty() || save || listen {
                 self.sent += 1;
+                self.sound_touched |= edits.iter().any(|c| {
+                    !matches!(
+                        c,
+                        Change::Mute(_)
+                            | Change::Gain(_)
+                            | Change::Headphone(_)
+                            | Change::Monitor(_)
+                            | Change::NoiseCancellation(_)
+                            | Change::NcStrength(_)
+                    )
+                });
                 let _ = self.tx.send(Edit {
                     changes: edits,
                     save: save.then(|| s.settings.clone()),
@@ -739,6 +853,76 @@ fn import(path: &std::path::Path) -> Result<(String, Vec<EqBand>), String> {
 mod tests {
     use super::*;
     use pd200x_core::sim::Simulator;
+
+    fn connect(device: &Device, settings: Settings) -> pd200x_core::Result<State> {
+        let mut state = read_main(device, settings)?;
+        let sound = read_sound(device, &state.settings)?;
+        (state.tone, state.light, state.warning) = (sound.tone, sound.light, sound.warning);
+        state.reading = false;
+        Ok(state)
+    }
+
+    #[test]
+    fn main_controls_do_not_wait_for_the_equalizer() {
+        let sim = Simulator::with_defaults();
+        sim.set_delay(Duration::from_millis(10));
+        let d = Device::new(Box::new(sim));
+        let at = Instant::now();
+        let state = read_main(&d, Settings::default()).unwrap();
+        let main = at.elapsed();
+        let sound = read_sound(&d, &state.settings).unwrap();
+        let all = at.elapsed();
+        println!("главное {main:?}, всё {all:?}");
+        assert!(sound.tone.is_some() && state.tone.is_none());
+        assert!(main * 3 < all, "{main:?} {all:?}");
+    }
+
+    #[test]
+    fn return_shows_the_last_state_and_keeps_new_edits() {
+        let d = Device::new(Box::new(Simulator::with_defaults()));
+        let read = |gain| {
+            let mut s = connect(&d, Settings::default()).unwrap();
+            s.live.gain = gain;
+            s
+        };
+        let (mut p, _commands, _events) = MicPanel::offline();
+        p.on_event(Event::Ready(Box::new(read(70))), false);
+        p.pause();
+        assert!(p.paused && p.state.as_ref().unwrap().tone.is_some());
+        // Без правок верим микрофону.
+        let main = |gain| {
+            let mut s = read_main(&d, Settings::default()).unwrap();
+            s.live.gain = gain;
+            Event::Ready(Box::new(s))
+        };
+        p.on_event(main(40), false);
+        let s = p.state.as_ref().unwrap();
+        assert!(s.live.gain == 40 && s.tone.is_some());
+        // Громкость уже подвинули: ответ, прочитанный до правки, её не сбивает.
+        p.state.as_mut().unwrap().live.gain = 55;
+        p.sent = 1;
+        p.on_event(main(40), false);
+        assert_eq!(p.state.as_ref().unwrap().live.gain, 55);
+        // Неприменённый эквалайзер не выдаём за настройку микрофона.
+        p.dirty = true;
+        p.pause();
+        assert!(p.state.is_none());
+    }
+
+    #[test]
+    fn sound_arrives_even_while_a_slider_is_dragged() {
+        let d = Device::new(Box::new(Simulator::with_defaults()));
+        let (mut p, _commands, _events) = MicPanel::offline();
+        p.on_event(Event::Ready(Box::new(read_main(&d, Settings::default()).unwrap())), false);
+        let sound = || Event::Sound(Box::new(read_sound(&d, &Settings::default()).unwrap()));
+        p.on_event(sound(), true);
+        let s = p.state.as_mut().unwrap();
+        assert!(s.tone.is_some() && !s.reading);
+        s.light.as_mut().unwrap().brightness = 33;
+        p.sound_touched = true;
+        p.on_event(sound(), false);
+        assert_eq!(p.state.unwrap().light.unwrap().brightness, 33);
+    }
     #[test]
     fn read_without_restore_keeps_existing_gain_and_mute() {
         let d = Device::new(Box::new(Simulator::with_defaults()));
@@ -824,23 +1008,7 @@ mod tests {
         kit::install_fonts(&ctx);
         let d = Device::new(Box::new(Simulator::with_defaults()));
         let state = connect(&d, Settings::default()).unwrap();
-        let (tx, commands) = mpsc::channel();
-        let (events, rx) = mpsc::channel();
-        let mut panel = MicPanel {
-            tx,
-            rx,
-            meter: Arc::new(Mutex::new(Level::SILENT)),
-            state: None,
-            sent: 0,
-            status: String::new(),
-            retry: None,
-            name: String::new(),
-            dirty: false,
-            save_error: String::new(),
-            scene_name: String::new(),
-            listening: None,
-            found: None,
-        };
+        let (mut panel, commands, events) = MicPanel::offline();
         assert!(events.send(Event::Ready(Box::new(state))).is_ok());
         for width in [700., 860.] {
             let input = egui::RawInput {

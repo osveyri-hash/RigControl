@@ -4,7 +4,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -88,10 +88,63 @@ fn supervise(
     }
 }
 
-pub struct Service {
+/// Потоки одной части службы. У каждой своя остановка: подсветка не ждёт помпу и наоборот.
+#[derive(Default)]
+struct Part {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+}
+
+impl Part {
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+pub struct Service {
+    light: Part,
+    pump: Part,
     status: Status,
+}
+
+/// Всё, от чего зависит поток подсветки. Одинаково до и после правки — поток не трогаем.
+fn light_plan(s: &Settings) -> Option<(ArgbConfig, usize, bool, bool)> {
+    argb_mode_from_settings(s.argb_mode).map(|mode| {
+        (argb_config(s, mode), s.argb_target.max(0) as usize, s.argb_board_effect, s.auto_stop_aura)
+    })
+}
+
+/// Поменялась ли подсветка вентиляторов.
+pub fn light_changed(old: &Settings, new: &Settings) -> bool {
+    light_plan(old) != light_plan(new)
+}
+
+/// Поменялось ли что-то, кроме подсветки вентиляторов: это касается экрана помпы.
+pub fn pump_changed(old: &Settings, new: &Settings) -> bool {
+    let mut old = old.clone();
+    old.argb_mode = new.argb_mode;
+    old.argb_color = new.argb_color.clone();
+    old.argb_color2 = new.argb_color2.clone();
+    old.argb_color3 = new.argb_color3.clone();
+    old.argb_brightness = new.argb_brightness;
+    old.argb_speed = new.argb_speed;
+    old.argb_leds = new.argb_leds;
+    old.argb_fans = new.argb_fans;
+    old.argb_target = new.argb_target;
+    old.argb_rainbow = new.argb_rainbow;
+    old.argb_reverse = new.argb_reverse;
+    old.argb_board_effect = new.argb_board_effect;
+    old.auto_stop_aura = new.auto_stop_aura;
+    old != *new
 }
 
 impl Service {
@@ -102,10 +155,7 @@ impl Service {
 
     /// pump = false: не выводить на помпу при запуске (переключатель «Автовывод на помпу при запуске»).
     pub fn start_with(s: &Settings, keyboard: bool, pump: bool) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
         let status: Status = Arc::new(Mutex::new(Vec::new()));
-        let mut threads = Vec::new();
-
         if keyboard {
             let r = crate::hid::keyboard()
                 .and_then(|api| {
@@ -120,49 +170,70 @@ impl Service {
                 },
             );
         }
+        let mut service = Self {
+            light: Part::default(),
+            pump: Part::default(),
+            status,
+        };
+        service.restart_light(s);
+        service.restart_pump(s, pump);
+        service
+    }
 
-        match argb_mode_from_settings(s.argb_mode) {
-            Some(mode) => {
-                let refresh = Arc::new(AtomicBool::new(false));
-                if s.auto_stop_aura {
-                    let (cancel, notify, st) = (stop.clone(), refresh.clone(), status.clone());
-                    threads.push(std::thread::spawn(move || {
-                        crate::armoury::watch(&cancel, &notify, |msg| {
-                            set_status(&st, "LightingService", msg)
-                        });
-                    }));
-                }
-                let cfg = argb_config(s, mode);
-                let target = s.argb_target.max(0) as usize;
-                let board = s.argb_board_effect;
-                let (stop2, st2) = (stop.clone(), status.clone());
-                threads.push(std::thread::spawn(move || {
-                    supervise("ARGB", &stop2, &st2, Some(&refresh), || {
-                        refresh.store(false, Ordering::Release);
-                        argb_loop(&cfg, target, board, &stop2, &st2, &refresh)
-                    });
-                }));
-            }
-            None => set_status(&status, "ARGB", "не управляется (ArgbMode = 0)".into()),
-        }
+    /// Убрать строки состояния остановленной части.
+    fn forget(&self, parts: &[&str]) {
+        self.status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|x| !parts.contains(&x.0.as_str()));
+    }
 
-        if pump {
-            let s2 = s.clone();
-            let (stop3, st3) = (stop.clone(), status.clone());
-            threads.push(std::thread::spawn(move || {
-                supervise("Помпа", &stop3, &st3, None, || {
-                    pump_loop(&s2, &stop3, &st3)
+    /// Перезапустить только подсветку вентиляторов.
+    pub fn restart_light(&mut self, s: &Settings) {
+        self.light.stop();
+        self.forget(&["ARGB", "ARGB·разъёмы", "LightingService"]);
+        self.light = Part::default();
+        let Some((cfg, target, board, watch)) = light_plan(s) else {
+            set_status(&self.status, "ARGB", "не управляется (ArgbMode = 0)".into());
+            return;
+        };
+        let refresh = Arc::new(AtomicBool::new(false));
+        if watch {
+            let (cancel, notify, st) = (self.light.stop.clone(), refresh.clone(), self.status.clone());
+            self.light.threads.push(std::thread::spawn(move || {
+                crate::armoury::watch(&cancel, &notify, |msg| {
+                    set_status(&st, "LightingService", msg)
                 });
             }));
-        } else {
-            set_status(&status, "Помпа", "автовывод при запуске выключен".into());
         }
+        let (stop, st) = (self.light.stop.clone(), self.status.clone());
+        self.light.threads.push(std::thread::spawn(move || {
+            supervise("ARGB", &stop, &st, Some(&refresh), || {
+                refresh.store(false, Ordering::Release);
+                argb_loop(&cfg, target, board, &stop, &st, &refresh)
+            });
+        }));
+    }
 
-        Self {
-            stop,
-            threads,
-            status,
+    /// Перезапустить только экран помпы. on = false — остановить вывод.
+    pub fn restart_pump(&mut self, s: &Settings, on: bool) {
+        self.stop_pump();
+        self.pump = Part::default();
+        if !on {
+            set_status(&self.status, "Помпа", "автовывод при запуске выключен".into());
+            return;
         }
+        let s = s.clone();
+        let (stop, st) = (self.pump.stop.clone(), self.status.clone());
+        self.pump.threads.push(std::thread::spawn(move || {
+            supervise("Помпа", &stop, &st, None, || pump_loop(&s, &stop, &st));
+        }));
+    }
+
+    /// Отпустить экран помпы; подсветка продолжает идти.
+    pub fn stop_pump(&mut self) {
+        self.pump.stop();
+        self.forget(&["Помпа", "Помпа·диагностика"]);
     }
 
     pub fn status(&self) -> Vec<(String, String)> {
@@ -173,17 +244,17 @@ impl Service {
     }
 
     pub fn stop(mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
+        // Сначала попросить обе части, потом ждать: так они останавливаются одновременно.
+        self.pump.stop.store(true, Ordering::Relaxed);
+        self.light.stop();
+        self.pump.stop();
     }
 }
 
-impl Drop for Service {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
+/// Часы подсветки идут с запуска программы: перезапуск потока не начинает эффект сначала.
+fn light_time() -> f64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 fn argb_loop(
@@ -222,7 +293,6 @@ fn argb_loop(
     let mut send = vec![0u8; leds * 3];
     let mut last = vec![1u8; leds * 3];
     let mut r = Renderer::new();
-    let start = Instant::now();
     let mut tel = if matches!(cfg.mode, ArgbMode::CpuTemp) {
         Some(telemetry::Telemetry::new())
     } else {
@@ -256,7 +326,7 @@ fn argb_loop(
         let mut sent_at = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             sample_temp(&mut tel, &mut temp);
-            r.render(cfg, start.elapsed().as_secs_f64(), temp, &mut frame);
+            r.render(cfg, light_time(), temp, &mut frame);
             let (mode, c) = argb::board_effect_for(cfg, &frame);
             let bri = f64::from(cfg.brightness.clamp(0, 100)) / 100.0;
             let c = (
@@ -308,7 +378,7 @@ fn argb_loop(
         }
         last_loop = Instant::now();
         sample_temp(&mut tel, &mut temp);
-        r.render(cfg, start.elapsed().as_secs_f64(), temp, &mut frame);
+        r.render(cfg, light_time(), temp, &mut frame);
         argb::output(&frame, cfg.brightness, &mut send);
         // Неизменный кадр повторяем раз в секунду: если плату перехватили (сон, Armoury Crate) — вернётся.
         let sending = Instant::now();
@@ -663,8 +733,47 @@ mod tests {
     #[test]
     fn unmanaged_lighting_does_not_launch_a_watcher() {
         let service = Service::start_with(&Settings::default(), false, false);
-        assert!(service.threads.is_empty());
+        assert!(service.light.threads.is_empty() && service.pump.threads.is_empty());
         service.stop();
+    }
+
+    #[test]
+    fn pump_picture_does_not_touch_the_light() {
+        let old = Settings { argb_mode: 5, ..Default::default() };
+        for new in [
+            Settings { cooler_mode: 1, cooler_image: Some("a.gif".into()), ..old.clone() },
+            Settings { cooler_theme: Some("Pink".into()), ..old.clone() },
+            Settings { cooler_background: Some("b.png".into()), ..old.clone() },
+        ] {
+            assert!(!light_changed(&old, &new) && pump_changed(&old, &new));
+        }
+        for new in [
+            Settings { argb_mode: 4, ..old.clone() },
+            Settings { argb_speed: old.argb_speed % 5 + 1, ..old.clone() },
+            Settings { argb_color: "#010203".into(), ..old.clone() },
+            Settings { argb_board_effect: !old.argb_board_effect, ..old.clone() },
+        ] {
+            assert!(light_changed(&old, &new) && !pump_changed(&old, &new));
+        }
+    }
+
+    #[test]
+    fn pump_restart_keeps_the_light_thread() {
+        let s = Settings { argb_mode: 5, auto_stop_aura: false, ..Default::default() };
+        let mut service = Service::start_with(&s, false, true);
+        let light = service.light.threads[0].thread().id();
+        service.restart_pump(&s, true);
+        assert_eq!(service.light.threads[0].thread().id(), light);
+        assert!(!service.light.threads[0].is_finished());
+        assert!(!service.light.stop.load(Ordering::Relaxed));
+        service.stop();
+    }
+
+    #[test]
+    fn light_clock_goes_on() {
+        let a = light_time();
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(light_time() > a);
     }
 
     #[test]

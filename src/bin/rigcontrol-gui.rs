@@ -531,7 +531,9 @@ impl App {
                 false
             }
             Tab::Microphone => {
-                self.mic = None;
+                if let Some(mic) = &mut self.mic {
+                    mic.pause();
+                }
                 false
             }
             Tab::Mouse => {
@@ -666,7 +668,8 @@ impl App {
         rest.auto_output = self.s.auto_output;
         rest.effect_rates = self.s.effect_rates.clone();
         rest.armoury_stopped = self.s.armoury_stopped;
-        let svc_changed = rest != self.s;
+        let light = rigcontrol_core::service::light_changed(&rest, &self.s);
+        let pump = rigcontrol_core::service::pump_changed(&rest, &self.s);
 
         if let Err(e) = self.s.save() {
             self.msg = format!("Не удалось сохранить: {e}");
@@ -676,18 +679,27 @@ impl App {
         if kb_changed {
             self.kb.apply_now(&self.s);
         }
-        if svc_changed {
-            self.restart(false);
+        // Каждая часть сама по себе: новая картинка на помпе не начинает подсветку заново.
+        if light {
+            self.restart_light();
+        }
+        if pump {
+            self.restart_pump();
         }
         self.applied = Some(self.s.clone());
     }
 
-    fn restart(&mut self, keyboard: bool) {
-        if let Some(s) = self.svc.take() {
-            s.stop();
+    fn restart_light(&mut self) {
+        if let Some(svc) = &mut self.svc {
+            svc.restart_light(&self.s);
         }
-        // Кнопка «Остановить» на странице помпы: служба без вывода на экран.
-        self.svc = Some(Service::start_with(&self.s, keyboard, !self.pump_off));
+    }
+
+    /// Кнопка «Остановить» на странице помпы: служба без вывода на экран.
+    fn restart_pump(&mut self) {
+        if let Some(svc) = &mut self.svc {
+            svc.restart_pump(&self.s, !self.pump_off);
+        }
     }
 
     fn svc_status(&self, part: &str) -> Option<String> {
@@ -1442,7 +1454,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Контроллер ASUS Aura не отвечает.").on_hover_text(&status);
                     if kit::icon_button(ui, Icon::Reload, "Найти", true).clicked() {
-                        self.restart(false);
+                        self.restart_light();
                     }
                 });
             });
@@ -1564,7 +1576,7 @@ impl App {
                             .into();
                             self.save();
                             if !start {
-                                self.restart(false);
+                                self.restart_light();
                             }
                         }
                         Err(e) => self.msg = format!("LightingService — {e}"),
@@ -1751,7 +1763,7 @@ impl App {
             if let Ok(r) = done {
                 self.pump_reset = None;
                 self.pump_off = false;
-                self.restart(false);
+                self.restart_pump();
                 self.msg = match r {
                     Ok(()) => "USB экрана сброшен, подключаюсь заново.".into(),
                     Err(e) => format!("Не удалось сбросить USB экрана: {e}"),
@@ -1807,8 +1819,8 @@ impl App {
                             .on_hover_text("Удалить устройство экрана и пересканировать USB, чтобы Windows подняла его заново (как в C#-версии). Помогает, когда помпа зависла на логотипе.")
                             .clicked()
                         {
-                            if let Some(s) = self.svc.take() {
-                                s.stop();
+                            if let Some(s) = &mut self.svc {
+                                s.stop_pump();
                             }
                             let (tx, rx) = std::sync::mpsc::channel();
                             std::thread::spawn(move || {
@@ -1818,13 +1830,13 @@ impl App {
                         }
                         if ui.button("Найти помпу заново").clicked() {
                             self.pump_off = false;
-                            self.restart(false);
+                            self.restart_pump();
                         }
                         });
                         let label = if self.pump_off { "Запустить" } else { "Остановить" };
                         if ui.add(egui::Button::new(egui::RichText::new(label).font(kit::semibold(13.0)))).clicked() {
                             self.pump_off = !self.pump_off;
-                            self.restart(false);
+                            self.restart_pump();
                         }
                     });
                 });
@@ -3266,7 +3278,9 @@ impl eframe::App for App {
             self.hidden = true;
             self.sync_colors();
             self.save();
-            self.mic = None;
+            if let Some(mic) = &mut self.mic {
+                mic.pause();
+            }
             self.sys.set_visible(false);
             self.fans.set_page_visible(false);
         }
