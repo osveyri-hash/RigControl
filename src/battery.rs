@@ -111,7 +111,7 @@ impl Drop for BatteryWatch {
 /// Клавиатура подключена кабелем (интерфейс команд 0xFF13 проводного AK820 Pro).
 fn cable_present() -> bool {
     use crate::protocol;
-    hidapi::HidApi::new()
+    crate::hid::keyboard()
         .map(|api| {
             api.device_list().any(|i| {
                 i.vendor_id() == protocol::VENDOR_ID
@@ -123,13 +123,13 @@ fn cable_present() -> bool {
 }
 
 fn dongle_present() -> bool {
-    hidapi::HidApi::new()
+    crate::hid::keyboard()
         .map(|api| Dongle::present(&api))
         .unwrap_or(false)
 }
 
 fn read_once() -> Option<u8> {
-    let api = hidapi::HidApi::new().ok()?;
+    let api = crate::hid::keyboard().ok()?;
     if !Dongle::present(&api) {
         return None;
     }

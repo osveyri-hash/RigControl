@@ -654,9 +654,7 @@ impl SystemPanel {
         };
 
         // ── Характеристики ──
-        kit::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            title(ui, "Характеристики");
+        kit::block(ui, "Характеристики", |ui| {
             match &specs {
                 None => {
                     ui.horizontal(|ui| {
@@ -667,7 +665,6 @@ impl SystemPanel {
                 Some(sp) => spec_rows(ui, &sp.rows),
             }
         });
-        ui.add_space(gap);
 
         // ── Curve Optimizer и тайминги памяти ──
         two(
@@ -676,21 +673,16 @@ impl SystemPanel {
             half,
             gap,
             |ui| {
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, "Curve Optimizer");
+                kit::block(ui, "Curve Optimizer", |ui| {
                     co_card(ui, zen.as_ref(), zen_loading);
                 });
             },
             |ui| {
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, "Тайминги памяти");
+                kit::block(ui, "Тайминги памяти", |ui| {
                     timings_card(ui, zen.as_ref(), zen_loading);
                 });
             },
         );
-        ui.add_space(gap);
 
         // ── Андервольтинг: запись, итоги под нагрузкой ──
         kit::card().show(ui, |ui| {
@@ -703,7 +695,7 @@ impl SystemPanel {
                         msg = Some("Пики и средние сброшены".to_string());
                     }
                     ui.add_space(8.0);
-                    if ui.checkbox(&mut self.record, "Запись в фоне").changed() {
+                    if kit::toggle(ui, &mut self.record, "Запись в фоне").changed() {
                         self.update_wanted();
                     }
                 });
@@ -744,7 +736,6 @@ impl SystemPanel {
                 }
             }
         });
-        ui.add_space(gap);
 
         // ── Таблицы: сейчас, пик, паспорт ──
         let cpu_title = specs
@@ -763,9 +754,7 @@ impl SystemPanel {
             half,
             gap,
             |ui| {
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, &cpu_title);
+                kit::block(ui, &cpu_title, |ui| {
                     metric_table(
                         ui,
                         "sys_cpu",
@@ -778,9 +767,7 @@ impl SystemPanel {
                 });
             },
             |ui| {
-                kit::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, &gpu_title);
+                kit::block(ui, &gpu_title, |ui| {
                     metric_table(
                         ui,
                         "sys_gpu",
@@ -793,12 +780,9 @@ impl SystemPanel {
                 });
             },
         );
-        ui.add_space(gap);
 
         // ── Как андервольтить: советы под свою модель (паспорт) или общие ──
-        kit::card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            title(ui, "Как андервольтить");
+        kit::block(ui, "Как андервольтить", |ui| {
             let cpu_tips = specs
                 .as_ref()
                 .and_then(|s| s.cpu.as_ref())
@@ -851,32 +835,35 @@ fn two(
         });
     } else {
         left(ui);
-        ui.add_space(gap);
         right(ui);
     }
 }
 
 fn spec_rows(ui: &mut egui::Ui, rows: &[SpecRow]) {
-    egui::Grid::new("sys_specs")
-        .num_columns(2)
-        .spacing([24.0, 10.0])
-        .min_col_width(170.0)
-        .show(ui, |ui| {
-            for r in rows {
-                ui.label(RichText::new(&r.label).size(12.5).color(MUTED));
+    let gap = 12.0;
+    let columns = ((ui.available_width() + gap) / 330.0).floor().clamp(1.0, 3.0) as usize;
+    ui.spacing_mut().item_spacing.x = gap;
+    for row in rows.chunks(columns) {
+        ui.columns(columns, |cols| {
+            for (ui, r) in cols.iter_mut().zip(row) {
                 ui.vertical(|ui| {
-                    ui.label(
+                kit::nav_caption(ui, &r.label);
+                ui.add(
+                    egui::Label::new(
                         RichText::new(&r.value)
-                            .font(kit::semibold(14.0))
+                            .font(kit::semibold(15.0))
                             .color(TEXT),
-                    );
-                    if let Some(d) = r.detail.as_deref().filter(|d| !d.trim().is_empty()) {
-                        ui.add(egui::Label::new(RichText::new(d).size(12.0).color(MUTED)).wrap());
-                    }
+                    )
+                    .wrap(),
+                );
+                if let Some(d) = r.detail.as_deref().filter(|d| !d.trim().is_empty()) {
+                    kit::cap(ui, d);
+                }
+                ui.add_space(8.0);
                 });
-                ui.end_row();
             }
         });
+    }
 }
 
 fn loading(ui: &mut egui::Ui) {

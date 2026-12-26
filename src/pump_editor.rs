@@ -7,8 +7,10 @@
 //! Раскладка сохраняется в settings.json как CoolerLayout (формат C#).
 
 use crate::cooler;
+use crate::icons::Icon;
 use crate::lcdscene::{self, Background, Fonts, LcdItem, LcdKind, KIND_ORDER};
 use crate::settings::Settings;
+use crate::ui_kit as kit;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
 use image::RgbImage;
 use std::path::Path;
@@ -202,7 +204,7 @@ impl PumpEditor {
         }
         let (w, h) = self.base;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_id_salt("pump_add_kind")
                 .selected_text(KIND_ORDER[self.add_kind].title())
                 .show_ui(ui, |ui| {
@@ -210,23 +212,15 @@ impl PumpEditor {
                         ui.selectable_value(&mut self.add_kind, i, k.title());
                     }
                 });
-            if ui.button("Добавить").clicked() {
+            if kit::icon_button(ui, Icon::Plus, "Добавить", true).clicked() {
                 let mut it = LcdItem::create(KIND_ORDER[self.add_kind]);
                 it.x = 16.0;
                 it.y = (h as f64 / 2.0 - 12.0).max(0.0);
                 self.items.push(it);
                 self.sel = Some(self.items.len() - 1);
             }
-            if ui
-                .add_enabled(self.sel.is_some(), egui::Button::new("Удалить"))
-                .clicked()
-            {
-                self.delete_selected();
-            }
-            if ui
-                .add_enabled(self.sel.is_some(), egui::Button::new("Копия"))
-                .clicked()
-            {
+            let some = self.sel.is_some();
+            if kit::icon_button(ui, Icon::Copy, "", some).on_hover_text("Копия").clicked() {
                 if let Some(i) = self.sel {
                     let mut it = self.items[i].clone();
                     it.x += 10.0;
@@ -235,28 +229,20 @@ impl PumpEditor {
                     self.sel = Some(self.items.len() - 1);
                 }
             }
-            if ui
-                .button("Как в теме")
+            if kit::icon_button(ui, Icon::Trash, "", some).on_hover_text("Удалить (Delete)").clicked() {
+                self.delete_selected();
+            }
+            if kit::icon_button(ui, Icon::Undo, "", !self.undo.is_empty()).on_hover_text("Отменить (Ctrl+Z)").clicked() {
+                from_history |= self.step_back();
+            }
+            if kit::icon_button(ui, Icon::Redo, "", !self.redo.is_empty()).on_hover_text("Вернуть (Ctrl+Y)").clicked() {
+                from_history |= self.step_forward();
+            }
+            if kit::icon_button(ui, Icon::Reload, "Как в теме", true)
                 .on_hover_text("Сбросить свою раскладку на раскладку выбранной темы")
                 .clicked()
             {
                 self.reset_to_theme(s);
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!self.undo.is_empty(), egui::Button::new("Отменить"))
-                .on_hover_text("Ctrl+Z")
-                .clicked()
-            {
-                from_history |= self.step_back();
-            }
-            if ui
-                .add_enabled(!self.redo.is_empty(), egui::Button::new("Вернуть"))
-                .on_hover_text("Ctrl+Y")
-                .clicked()
-            {
-                from_history |= self.step_forward();
             }
             if !self.group.is_empty() {
                 ui.label(format!("Выделено: {}", self.group.len()));
@@ -321,13 +307,20 @@ impl PumpEditor {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(repaint));
 
-        // Сцена — на всю ширину карточки (не больше 3×).
-        self.zoom = (ui.available_width() / w as f32).clamp(0.5, 3.0);
+        // Сцена небольшая, по центру: целиком видна вместе с настройками под ней.
+        let free = ui.available_width();
+        self.zoom = (free / w as f32).min(300.0 / h as f32).clamp(0.4, 2.0);
         let z = self.zoom;
-        let (resp, painter) = ui.allocate_painter(
-            Vec2::new(w as f32 * z, h as f32 * z),
-            Sense::click_and_drag(),
-        );
+        ui.add_space(6.0);
+        let (resp, painter) = ui
+            .horizontal(|ui| {
+                ui.add_space(((free - w as f32 * z) / 2.0).max(0.0));
+                ui.allocate_painter(
+                    Vec2::new(w as f32 * z, h as f32 * z),
+                    Sense::click_and_drag(),
+                )
+            })
+            .inner;
         let origin = resp.rect.min;
         if let Some(t) = &self.tex {
             painter.image(
@@ -536,13 +529,14 @@ impl PumpEditor {
                 Stroke::new(1.5_f32, Color32::from_rgb(0xFF, 0x9E, 0xC4)),
             );
         }
-        ui.small("Клик — выделить · тянуть — двигать · колесо — размер · стрелки (Shift ×10) · Delete — удалить · тянуть по пустому — рамка · Ctrl+Z / Ctrl+Y — отмена / возврат · Ctrl+A — всё. Цифры на предпросмотре — живые, как на помпе.");
+        ui.add_space(6.0);
+        kit::cap(ui, "Тяните надпись мышью, колесо меняет размер, Delete удаляет. Цифры живые, как на помпе.");
+        ui.add_space(6.0);
 
         // ── Свойства выделенного ──
-        ui.separator();
         match self.sel.filter(|i| *i < self.items.len()) {
             None => {
-                ui.label("Выделите объект на сцене, чтобы изменить его.");
+                kit::cap(ui, "Щёлкните по надписи на экране, чтобы поменять цвет, шрифт и размер.");
             }
             Some(i) => self.props(ui, i, w, h),
         }
@@ -665,9 +659,7 @@ impl PumpEditor {
                 ui.horizontal(|ui| {
                     let mut auto = it.color.trim().is_empty();
                     let temp = matches!(it.kind, LcdKind::CpuTemp | LcdKind::GpuTemp);
-                    if ui
-                        .checkbox(
-                            &mut auto,
+                    if kit::toggle(ui, &mut auto,
                             if temp {
                                 "Авто (по нагреву)"
                             } else {
@@ -717,13 +709,13 @@ impl PumpEditor {
 
                 ui.label("");
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut it.bold, "Жирный");
+                    kit::toggle(ui, &mut it.bold, "Жирный");
                     if it.has_label() {
                         let caption = format!("Подпись «{}»", it.label_text());
-                        ui.checkbox(&mut it.label, caption);
+                        kit::toggle(ui, &mut it.label, caption);
                     }
                     if it.kind == LcdKind::Time {
-                        ui.checkbox(&mut it.seconds, "Секунды");
+                        kit::toggle(ui, &mut it.seconds, "Секунды");
                     }
                 });
                 ui.end_row();

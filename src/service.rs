@@ -43,6 +43,7 @@ pub fn argb_config(s: &Settings, mode: ArgbMode) -> ArgbConfig {
         fans: s.argb_fans.clamp(1, 6) as usize,
         keyboard_stand_in: None,
         rainbow: s.argb_rainbow,
+        reverse: s.argb_reverse,
     }
 }
 
@@ -68,6 +69,7 @@ fn supervise(
             Ok(()) => return,
             Err(e) => {
                 set_status(st, part, format!("нет связи: {e} (повтор через 5 с)"));
+                crate::diag::event(format!("{part}: {e}"));
                 logfile::append(
                     "service.log",
                     &format!("{} {part}: {e}\n", chrono::Local::now().format("%H:%M:%S")),
@@ -105,8 +107,7 @@ impl Service {
         let mut threads = Vec::new();
 
         if keyboard {
-            let r = hidapi::HidApi::new()
-                .map_err(|e| format!("hidapi: {e}"))
+            let r = crate::hid::keyboard()
                 .and_then(|api| {
                     Keyboard::open(&api).and_then(|mut d| d.apply_settings(s).map(|_| d.describe()))
                 });
@@ -193,8 +194,9 @@ fn argb_loop(
     st: &Status,
     refresh: &AtomicBool,
 ) -> Result<(), String> {
-    let api = hidapi::HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
+    let api = crate::hid::aura()?;
     let a = aura::AuraUsb::find(&api)?;
+    drop(api);
     // Как в C#: «все разъёмы» — это и ARGB-разъёмы, и подсветка самой платы (канал эффектов 0, прямой канал 4).
     let all = target == 0 || target > a.argb_headers;
     let headers: Vec<u8> = if all {
@@ -293,6 +295,7 @@ fn argb_loop(
         ),
     );
     let _timer = timing::HighResTimer::begin();
+    let mut watch = crate::diag::FrameWatch::new("Подсветка СЖО", Duration::from_millis(60));
     let mut pacer = timing::Pacer::new(Duration::from_millis(argb::FRAME_MS));
     let mut last_sent = Instant::now();
     let mut last_loop = Instant::now();
@@ -308,6 +311,7 @@ fn argb_loop(
         r.render(cfg, start.elapsed().as_secs_f64(), temp, &mut frame);
         argb::output(&frame, cfg.brightness, &mut send);
         // Неизменный кадр повторяем раз в секунду: если плату перехватили (сон, Armoury Crate) — вернётся.
+        let sending = Instant::now();
         if first || send != last || last_sent.elapsed() > Duration::from_secs(1) {
             for &h in &headers {
                 a.send_direct(h, &send, leds)?;
@@ -324,6 +328,7 @@ fn argb_loop(
             first = false;
         }
         if cfg.mode.animated() {
+            watch.tick(sending.elapsed());
             pacer.wait();
         } else {
             std::thread::sleep(Duration::from_millis(200));
@@ -398,7 +403,7 @@ fn pump_diag(st: &Status, lcd: &cooler::CoolerLcd, fps: f64) {
 }
 
 fn pump_loop(s: &Settings, stop: &AtomicBool, st: &Status) -> Result<(), String> {
-    let api = hidapi::HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
+    let api = crate::hid::pump()?;
     let mut lcd = cooler::CoolerLcd::open(&api, None)?;
     if let Ok(mut r) = PUMP_RESOLUTION.lock() {
         *r = Some(lcd.resolution);

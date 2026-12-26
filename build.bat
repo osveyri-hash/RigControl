@@ -20,5 +20,4 @@ if errorlevel 1 (
   if errorlevel 1 (echo Ошибка сборки помощника датчиков — пришлите build-log.txt & pause & exit /b 1)
 )
 echo Готово: target\release\rigcontrol-gui.exe, rigcontrol-service.exe, rigcontrol.exe и sensors\rigcontrol-sensors.exe
-target\release\rigcontrol.exe list
 pause

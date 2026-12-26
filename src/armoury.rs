@@ -154,7 +154,7 @@ pub(crate) fn watch(cancel: &AtomicBool, refresh: &AtomicBool, mut report: impl 
             check_conflict(
                 current,
                 || {
-                    let api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
+                    let api = crate::hid::aura()?;
                     let found = api.device_list().any(|d| {
                         d.vendor_id() == crate::aura::VENDOR_ID
                             && d.usage_page() == crate::aura::USAGE_PAGE

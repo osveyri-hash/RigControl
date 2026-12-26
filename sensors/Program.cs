@@ -171,6 +171,8 @@ internal sealed class Sensors : IDisposable
 
     private readonly Dictionary<string, ISensor> _controls = new();
     private readonly Dictionary<string, float> _applied = new();
+    /// <summary>Когда в последний раз возвращали скорость, которую перебила плата.</summary>
+    private readonly Dictionary<string, long> _retaken = new();
     private readonly object _fanLock = new();
     private bool _markerWritten;
     private bool _restoreFailed;
@@ -299,7 +301,16 @@ internal sealed class Sensors : IDisposable
                     if (target is { } value)
                     {
                         value = Math.Clamp(value, 0, 100);
-                        if (_applied.TryGetValue(id, out var old) && Math.Abs(old - value) < 0.5f) continue;
+                        if (_applied.TryGetValue(id, out var old) && Math.Abs(old - value) < 0.5f)
+                        {
+                            // Скорость не меняли, а на разъёме другая: её перебил BIOS или другая программа.
+                            // Повтор того же числа библиотека пропускает, поэтому сначала чуть другое.
+                            if (sensor.Value is not { } real || Math.Abs(real - old) <= 8f) continue;
+                            var now = Environment.TickCount64;
+                            if (_retaken.TryGetValue(id, out var at) && now - at < 10_000) continue;
+                            _retaken[id] = now;
+                            control.SetSoftware(old >= 50 ? old - 1 : old + 1);
+                        }
                         WriteMarker();
                         control.SetSoftware(value);
                         _applied[id] = value;

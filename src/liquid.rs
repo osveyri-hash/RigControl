@@ -8,7 +8,13 @@ use std::time::Duration;
 
 #[derive(Clone, Default)]
 struct Scene {
+    /// Часы анимации: идут, только пока окном пользуются.
     t: f32,
+    /// Время прошлого кадра (egui) и последнего действия мышью или клавиатурой.
+    seen: f64,
+    used: f64,
+    /// Размер физического пикселя в точках окна.
+    pixel: f32,
     moving: bool,
     cursor: Option<Pos2>,
     screen: Rect2,
@@ -39,20 +45,35 @@ pub fn photo(ctx: &Context) -> Option<TextureHandle> {
     scene(ctx).wall.map(|w| w.photo)
 }
 
+/// Попросить следующий кадр не раньше чем через `ms`. egui вычитает из паузы длительность кадра,
+/// поэтому «16 мс» превращались в ноль и окно рисовалось с частотой монитора. Без фокуса — реже.
+pub fn next_frame(ctx: &Context, ms: u64) {
+    let (focus, frame) = ctx.input(|i| (i.focused, i.predicted_dt));
+    let ms = if focus { ms } else { ms.max(250) };
+    ctx.request_repaint_after(Duration::from_millis(ms) + Duration::from_secs_f32(frame));
+}
+
+/// Декор замирает, если окном не пользуются столько секунд.
+const REST: f64 = 30.;
+
 /// Начало кадра: фон окна. Возвращает ошибку, если своя картинка не открылась.
 pub fn begin(ctx: &Context, enabled: bool, picture: Option<&str>) -> Option<String> {
-    let (screen, time, dt, focus, cursor, still) = ctx.input(|i| {
+    let (screen, time, focus, cursor, still, touched) = ctx.input(|i| {
         (
             i.screen_rect(),
             i.time,
-            i.stable_dt.min(0.1),
             i.focused,
             i.pointer.hover_pos(),
             i.pointer.time_since_last_movement(),
+            !i.events.is_empty(),
         )
     });
     let (wall, error) = wallpaper::ensure(ctx, picture);
-    let old = scene(ctx).look;
+    let last = scene(ctx);
+    let used = if touched || last.seen == 0. { time } else { last.used };
+    let alive = enabled && focus && time - used < REST;
+    let dt = if alive { (time - last.seen).clamp(0., 0.1) as f32 } else { 0. };
+    let old = last.look;
     let target = match cursor {
         Some(c) if enabled && focus => {
             let v = (c - screen.center()) / (screen.size() * 0.5).max(Vec2::splat(1.));
@@ -66,7 +87,10 @@ pub fn begin(ctx: &Context, enabled: bool, picture: Option<&str>) -> Option<Stri
         Vec2::ZERO
     };
     let sc = Scene {
-        t: if enabled { time as f32 } else { 0. },
+        t: if enabled { last.t + dt } else { 0. },
+        seen: time,
+        used,
+        pixel: 1. / ctx.pixels_per_point(),
         moving: enabled,
         cursor: cursor.filter(|_| enabled),
         screen: Rect2 {
@@ -84,13 +108,10 @@ pub fn begin(ctx: &Context, enabled: bool, picture: Option<&str>) -> Option<Stri
         for h in HEARTS {
             floating_heart(&p, screen, &sc, h);
         }
-        // Плавно, пока мышь движется; экономно, когда окно просто открыто.
-        let ms = match (focus, still < 1.5) {
-            (true, true) => 16,
-            (true, false) => 33,
-            _ => 125,
-        };
-        ctx.request_repaint_after(Duration::from_millis(ms));
+        // Плавно, пока мышь движется; экономно, когда окно просто открыто; без фокуса — стоп.
+        if alive {
+            next_frame(ctx, if still < 1. { 25 } else { 50 });
+        }
     }
     error
 }
@@ -144,8 +165,40 @@ fn grid(m: &mut Mesh, columns: usize, rows: usize, base: u32) {
     }
 }
 
+/// Сглаженная кромка сетки `columns`×`rows`: у обычной сетки egui край ступенчатый («пиксели»),
+/// поэтому по контуру добавляется полоска шириной в пиксель, уходящая в прозрачность.
+fn feather(m: &mut Mesh, columns: usize, rows: usize, pixel: f32) {
+    let (w, h) = (columns as u32, rows as u32);
+    let border: Vec<u32> = (0..w)
+        .chain((1..h).map(|j| j * w + w - 1))
+        .chain((0..w - 1).rev().map(|i| (h - 1) * w + i))
+        .chain((1..h - 1).rev().map(|j| j * w))
+        .collect();
+    let n = border.len();
+    let at: Vec<Pos2> = border.iter().map(|i| m.vertices[*i as usize].pos).collect();
+    let base = m.vertices.len() as u32;
+    for i in 0..n {
+        let along = at[(i + 1) % n] - at[(i + n - 1) % n];
+        let out = vec2(along.y, -along.x).normalized() * pixel;
+        let inner = &mut m.vertices[border[i] as usize];
+        inner.pos = at[i] - out * 0.5;
+        let uv = inner.uv;
+        m.vertices.push(Vertex {
+            pos: at[i] + out * 0.5,
+            uv,
+            color: Color32::TRANSPARENT,
+        });
+    }
+    for i in 0..n as u32 {
+        let j = (i + 1) % n as u32;
+        let (a, b) = (border[i as usize], border[j as usize]);
+        m.add_triangle(a, b, base + j);
+        m.add_triangle(a, base + j, base + i);
+    }
+}
+
 fn backdrop(p: &Painter, screen: Rect, sc: &Scene) {
-    const N: (usize, usize) = (49, 33);
+    const N: (usize, usize) = (37, 25);
     let mut light = Mesh::default();
     let mut image = sc.wall.as_ref().map(|w| Mesh::with_texture(w.sharp.id()));
     for j in 0..N.1 {
@@ -258,6 +311,7 @@ pub fn photo_plate(p: &Painter, tex: TextureId, rect: Rect, uv: Rect, r: f32, ti
         }
     }
     grid(&mut m, xs.len(), ys.len(), 0);
+    feather(&mut m, xs.len(), ys.len(), 1. / p.ctx().pixels_per_point());
     p.add(Shape::mesh(m));
     outline(p, rect, r, tilt, z, Stroke::new(1.5_f32, Color32::from_white_alpha(110)));
 }
@@ -312,18 +366,19 @@ fn round_corner(rect: Rect, r: f32, at: Vec2) -> Pos2 {
 fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) -> [Mesh; 2] {
     let size = rect.size();
     let r = r.min(0.49 * size.x.min(size.y));
-    let (xs, ys) = (axis(size.x, r, 26.), axis(size.y, r, 26.));
+    let (xs, ys) = (axis(size.x, r, 40.), axis(size.y, r, 40.));
     let mut body = match &sc.wall {
         Some(w) => Mesh::with_texture(w.blur.id()),
         None => Mesh::default(),
     };
     let mut light = Mesh::default();
     // Яркость преломлённого фона, плотность стекла и ширина изгиба.
-    let (clear, alpha, bend) = match kind {
-        Surface::Panel => (0.15, 0.91, 24.),
-        Surface::Tile => (0.19, 0.84, 34.),
-        Surface::Dock => (0.20, 0.82, 26.),
-        Surface::Selection => (0.55, 0.60, 14.),
+    // Последнее — сила бликов: у карточек с настройками их нет совсем.
+    let (clear, alpha, bend, gloss) = match kind {
+        Surface::Panel => (0.13, 0.88, 6., 0.),
+        Surface::Tile => (0.14, 0.86, 12., 0.16),
+        Surface::Dock => (0.13, 0.88, 8., 0.10),
+        Surface::Selection => (0.55, 0.60, 6., 0.30),
     };
     let clear = clear + 0.05 * hover;
     let half = size * 0.5 - Vec2::splat(r);
@@ -339,7 +394,7 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
             let curve = bell(edge / 5.);
             let pos = tilt.project(pt, 0.);
 
-            let k = clear + 0.30 * curve;
+            let k = clear + 0.30 * curve * gloss;
             let v = (k * 255.) as u8;
             body.vertices.push(Vertex {
                 pos,
@@ -359,13 +414,15 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
             let shine = bell(
                 (x - 0.35 * size.x - y * 0.56 - 0.42 * size.x * sweep) / (0.16 * size.x.max(60.)),
             );
-            let base = 6.
-                + 9. * (1. - y / size.y).powi(3)
-                + shine * (5. + 9. * hover)
-                + halo * (7. + 12. * hover)
-                + rim * (14. + 120. * lit + 60. * halo + 14. * hover)
-                + curve * 14. * lit;
-            let pink = rim * (95. * back + 46. * hover) + curve * 16. * back + halo * hover * 14.;
+            let base = 5.
+                + 4. * (1. - y / size.y).powi(3)
+                + gloss
+                    * (shine * (5. + 9. * hover)
+                        + halo * (7. + 12. * hover)
+                        + rim * (14. + 120. * lit + 60. * halo + 14. * hover)
+                        + curve * 14. * lit);
+            let pink = gloss
+                * (rim * (95. * back + 46. * hover) + curve * 16. * back + halo * hover * 14.);
             let sel = if kind == Surface::Selection { 1. } else { 0. };
             light.colored_vertex(
                 pos,
@@ -379,6 +436,9 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
     }
     grid(&mut body, xs.len(), ys.len(), 0);
     grid(&mut light, xs.len(), ys.len(), 0);
+    let pixel = sc.pixel.max(0.25);
+    feather(&mut body, xs.len(), ys.len(), pixel);
+    feather(&mut light, xs.len(), ys.len(), pixel);
     [body, light]
 }
 
@@ -390,7 +450,8 @@ fn shapes(p: &Painter, rect: Rect, r: f32, kind: Surface, hover: f32, tilt: &Til
     let mut layers = Vec::with_capacity(6);
     // Тень отрывается от фона, когда карточка приподнята.
     let lift = 3. + 9. * hover;
-    for (w, a) in [(9., 20), (4., 34)] {
+    let shade = if kind == Surface::Panel { [(5., 10), (2., 16)] } else { [(9., 14), (4., 24)] };
+    for (w, a) in shade {
         let mut shadow = contour(rect.expand(w), r + w, tilt, -10.);
         for q in &mut shadow {
             q.y += lift;
@@ -407,7 +468,7 @@ fn shapes(p: &Painter, rect: Rect, r: f32, kind: Surface, hover: f32, tilt: &Til
         r,
         tilt,
         0.,
-        Stroke::new(1_f32, Color32::from_white_alpha(26)),
+        Stroke::new(1_f32, Color32::from_white_alpha(11)),
     ));
     if hover > 0. {
         let a = (hover * 120.) as u8;
@@ -451,7 +512,7 @@ impl Card {
             let tilt = Tilt::flat(rect);
             ui.painter().set(
                 idx,
-                shapes(ui.painter(), rect, 22., Surface::Panel, 0., &tilt),
+                shapes(ui.painter(), rect, 16., Surface::Panel, 0., &tilt),
             );
         }
         response
@@ -481,73 +542,105 @@ fn floating_heart(p: &Painter, screen: Rect, sc: &Scene, h: Floating) {
         (sc.t * 0.43 * speed + x * 7.).sin() * 13.,
     );
     let at = screen.min + vec2(x, y) * screen.size() + drift - sc.look * PARALLAX * depth;
-    let color = if pink {
-        kit::ACCENT
-    } else {
-        Color32::from_gray(205)
-    };
-    heart(p, at, size, sc.t * 0.7 * speed + x * 11., 0.25, color);
+    heart(p, at, size, sc.t * 0.7 * speed + x * 11., pink);
 }
 
-/// Выпуклое сердечко, повёрнутое на `yaw`: настоящая сетка с освещением, а не картинка.
-pub fn heart(p: &Painter, center: Pos2, size: f32, yaw: f32, pitch: f32, color: Color32) {
-    const N: usize = 36;
-    // Кольца от середины к краю: доля радиуса и высота.
-    const RINGS: [(f32, f32); 4] = [(0.35, 0.40), (0.68, 0.31), (0.90, 0.16), (1.0, 0.)];
-    let (sy, cy) = yaw.sin_cos();
-    let (sp, cp) = pitch.sin_cos();
-    let spin = |v: [f32; 3]| {
-        let (x, z) = (v[0] * cy + v[2] * sy, v[2] * cy - v[0] * sy);
-        [x, v[1] * cp - z * sp, v[1] * sp + z * cp]
-    };
-    let vertex = |v: [f32; 3], n: [f32; 3]| {
-        let v = spin(v);
-        let n = spin(n);
-        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-4);
-        let lit = ((-0.45 * n[0] - 0.65 * n[1] + 0.62 * n[2]) / len).max(0.);
-        let k = 0.24 + 0.72 * lit;
-        let spec = lit.powi(18) * 190.;
-        let c = |v: u8| (f32::from(v) * k + spec).min(255.) as u8;
-        let pos = center + vec2(v[0], v[1]) * (size * 4. / (4. - v[2]));
-        (pos, Color32::from_rgb(c(color.r()), c(color.g()), c(color.b())))
-    };
-    for side in [1_f32, -1.] {
-        let mut m = Mesh::default();
-        let (pos, c) = vertex([0., 0., 0.43 * side], [0., 0., side]);
-        m.colored_vertex(pos, c);
-        for (f, h) in RINGS {
-            for i in 0..N {
-                let a = i as f32 * TAU / N as f32;
-                let x = a.sin().powi(3);
-                let y = -(13. * a.cos() - 5. * (2. * a).cos() - 2. * (3. * a).cos() - (4. * a).cos())
-                    / 16.;
-                let (pos, c) = vertex(
-                    [x * f, y * f, h * side],
-                    [x * f, y * f, side * (1.05 - f)],
-                );
-                m.colored_vertex(pos, c);
+/// Половина ширины сердечка в его текстуре, доля стороны.
+const HEART_R: f32 = 0.42;
+
+/// Глянцевое сердечко `n`×`n`: форма надувается как подушка (уравнение Пуассона), поэтому нет ни
+/// граней, ни швов; кромка сглажена.
+fn heart_image(n: usize, [r, g, b]: [f32; 3]) -> ColorImage {
+    let outline: Vec<Vec2> = (0..96)
+        .map(|i| {
+            let a = i as f32 * TAU / 96.;
+            let y = 13. * a.cos() - 5. * (2. * a).cos() - 2. * (3. * a).cos() - (4. * a).cos();
+            vec2(a.sin().powi(3), -y / 16. - 0.08)
+        })
+        .collect();
+    let inside = |p: Vec2| {
+        let mut odd = false;
+        for i in 0..outline.len() {
+            let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) {
+                odd = !odd;
             }
         }
-        let front = |m: &Mesh, a: u32, b: u32, c: u32| {
-            let v = |i: u32| m.vertices[i as usize].pos;
-            let (e, f) = (v(b) - v(a), v(c) - v(a));
-            (e.x * f.y - e.y * f.x) * side > 0.
-        };
-        for i in 0..N as u32 {
-            let j = (i + 1) % N as u32;
-            let mut tri = vec![(0, 1 + i, 1 + j)];
-            for ring in 0..RINGS.len() as u32 - 1 {
-                let (a, b) = (1 + ring * N as u32, 1 + (ring + 1) * N as u32);
-                tri.extend([(a + i, b + i, b + j), (a + i, b + j, a + j)]);
-            }
-            for (a, b, c) in tri {
-                if front(&m, a, b, c) {
-                    m.add_triangle(a, b, c);
+        odd
+    };
+    let place = |v: f32| (v / n as f32 - 0.5) / HEART_R;
+    let mut cover = vec![0_f32; n * n];
+    for (i, c) in cover.iter_mut().enumerate() {
+        for k in 0..16 {
+            let (dx, dy) = ((k % 4) as f32 * 0.25 + 0.125, (k / 4) as f32 * 0.25 + 0.125);
+            let at = vec2(place((i % n) as f32 + dx), place((i / n) as f32 + dy));
+            *c += f32::from(u8::from(inside(at))) / 16.;
+        }
+    }
+    let mut u = vec![0_f32; n * n];
+    let f = 1. / (n as f32 * HEART_R).powi(2);
+    for _ in 0..n * 2 {
+        for y in 1..n - 1 {
+            for x in 1..n - 1 {
+                let i = y * n + x;
+                if cover[i] > 0. {
+                    let near = u[i - 1] + u[i + 1] + u[i - n] + u[i + n];
+                    u[i] += 1.85 * ((near + f) * 0.25 - u[i]);
                 }
             }
         }
-        p.add(Shape::mesh(m));
     }
+    let height: Vec<f32> = u.iter().map(|v| v.max(0.).sqrt() * n as f32 * HEART_R).collect();
+    let mut img = ColorImage::new([n, n], Color32::TRANSPARENT);
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            let i = y * n + x;
+            if cover[i] <= 0. {
+                continue;
+            }
+            let (dx, dy) = (
+                (height[i + 1] - height[i - 1]) * 0.5,
+                (height[i + n] - height[i - n]) * 0.5,
+            );
+            let len = (dx * dx + dy * dy + 1.).sqrt();
+            let (nx, ny, nz) = (-dx / len, -dy / len, 1. / len);
+            let lit = (-0.42 * nx - 0.62 * ny + 0.66 * nz).max(0.);
+            let k = 0.50 + 0.58 * lit;
+            let spec = lit.powi(26) * 215. + (1. - nz).powi(3) * 38.;
+            let c = |v: f32| ((v * k + spec).min(255.) * cover[i]) as u8;
+            img.pixels[i] =
+                Color32::from_rgba_premultiplied(c(r), c(g), c(b), (cover[i] * 255.) as u8);
+        }
+    }
+    img
+}
+
+/// Объёмное сердечко размера `size` (половина ширины). Рисуется один раз, дальше это два
+/// треугольника; `sway` — фаза покачивания, лицом сердечко всегда к нам.
+pub fn heart(p: &Painter, center: Pos2, size: f32, sway: f32, pink: bool) {
+    let ctx = p.ctx();
+    let id = Id::new(("heart", pink));
+    let tex = ctx.data(|d| d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
+        let color = if pink { [255., 132., 180.] } else { [226., 222., 230.] };
+        let tex = ctx.load_texture("heart", heart_image(96, color), wallpaper::SMOOTH);
+        ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+        tex
+    });
+    let half = size / HEART_R * 0.5;
+    let (sin, cos) = ((sway * 0.7).sin() * 0.20).sin_cos();
+    let turn = 1. - 0.22 * sway.sin().powi(2);
+    let mut m = Mesh::with_texture(tex.id());
+    for (x, y) in [(-1_f32, -1_f32), (1., -1.), (1., 1.), (-1., 1.)] {
+        let v = vec2(x * half * turn, y * half);
+        m.vertices.push(Vertex {
+            pos: center + vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos),
+            uv: pos2((x + 1.) * 0.5, (y + 1.) * 0.5),
+            color: Color32::WHITE,
+        });
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(m));
 }
 
 /// Кольцевая шкала 0..1 с подписью внутри.
@@ -603,7 +696,7 @@ mod tests {
             let r = Rect::from_min_size(pos2(32., -80.), size);
             for m in lens(r, 24., &sc(), Surface::Tile, 1., &Tilt::flat(r)) {
                 assert!(m.is_valid());
-                assert!(m.vertices.iter().all(|v| r.expand(0.01).contains(v.pos)));
+                assert!(m.vertices.iter().all(|v| r.expand(0.6).contains(v.pos)));
             }
         }
     }
@@ -624,6 +717,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn heart_is_smooth_and_fits_its_texture() {
+        let img = heart_image(96, [255., 132., 180.]);
+        let alpha = |x: usize, y: usize| img.pixels[y * 96 + x].a();
+        assert_eq!(alpha(48, 50), 255);
+        assert!((0..96).all(|i| alpha(i, 0) == 0 && alpha(0, i) == 0 && alpha(95, i) == 0));
+        assert!(img.pixels.iter().any(|c| (40..220).contains(&c.a())), "кромка сглажена");
     }
 
     #[test]

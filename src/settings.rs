@@ -64,6 +64,8 @@ pub struct Settings {
     pub argb_target: i32,
     pub argb_board_effect: bool,
     pub argb_rainbow: bool,
+    /// Вентиляторы в «Как клавиатура» собраны справа налево.
+    pub argb_reverse: bool,
     pub armoury_stopped: bool,
     pub auto_stop_aura: bool,
     pub motion: bool,
@@ -132,6 +134,7 @@ impl Default for Settings {
             argb_target: 0,
             argb_board_effect: false,
             argb_rainbow: true,
+            argb_reverse: false,
             armoury_stopped: false,
             auto_stop_aura: true,
             motion: true,
@@ -194,6 +197,7 @@ impl Settings {
             self.argb_mode = ARGB_RAINBOW_WAVE;
         }
         self.effect = effect_index_from_old(self.effect);
+        crate::lcdscene::replace_old_theme(self);
         if let Some(Value::Array(list)) = &mut self.profiles {
             for p in list.iter_mut() {
                 if p.get("ArgbMode").and_then(|v| v.as_i64()) == Some(ARGB_COLOR_WAVE as i64) {

@@ -203,219 +203,144 @@ fn make(kind: LcdKind, x: f64, y: f64, scale: f64, color: &str, font: &str) -> L
     item
 }
 
-fn portrait_classic() -> Vec<LcdItem> {
+/// Текст столбиком шириной ~150 px слева или справа от персонажа (сцена 320×240).
+fn beside(x: f64, time: &str, muted: &str, accent: &str) -> Vec<LcdItem> {
     use LcdKind::*;
-    let (time, date, cpu, gpu, ram, font, temp) = (
-        "#FFFFFF", "#8A90A0", "#4DA3FF", "#7BD36B", "#C084FF", SEGOE, "",
-    );
     vec![
-        make(Time, 18.0, 12.0, 1.45, time, font),
-        make(Date, 22.0, 90.0, 1.0, date, font),
-        make(Weekday, 22.0, 114.0, 0.9, date, font),
-        make(CpuLoad, 18.0, 156.0, 0.95, cpu, font),
-        make(CpuTemp, 126.0, 156.0, 0.95, temp, font),
-        make(GpuLoad, 18.0, 202.0, 0.95, gpu, font),
-        make(GpuTemp, 126.0, 202.0, 0.95, temp, font),
-        make(Ram, 18.0, 258.0, 0.85, ram, font),
+        make(Time, x, 10.0, 1.05, time, KAWAII),
+        make(Date, x + 2.0, 66.0, 0.8, muted, KAWAII),
+        make(Weekday, x + 2.0, 85.0, 0.8, muted, KAWAII),
+        make(CpuTemp, x, 112.0, 1.0, accent, KAWAII),
+        make(CpuBar, x + 2.0, 148.0, 0.55, accent, KAWAII),
+        make(GpuTemp, x, 170.0, 1.0, accent, KAWAII),
+        make(GpuBar, x + 2.0, 206.0, 0.55, accent, KAWAII),
     ]
 }
 
-fn anime(time: &str, muted: &str, accent: &str) -> Vec<LcdItem> {
+/// То же для вертикального экрана: персонаж сверху, текст снизу (сцена 240×320).
+fn below(_x: f64, time: &str, muted: &str, accent: &str) -> Vec<LcdItem> {
     use LcdKind::*;
     vec![
-        make(Time, 12.0, 4.0, 1.25, time, KAWAII),
-        make(Date, 14.0, 66.0, 0.85, muted, KAWAII),
-        make(Weekday, 112.0, 66.0, 0.8, muted, KAWAII),
-        make(CpuLoad, 10.0, 96.0, 0.78, accent, KAWAII),
-        make(CpuTemp, 168.0, 96.0, 0.78, accent, KAWAII),
-        make(GpuLoad, 10.0, 124.0, 0.78, accent, KAWAII),
-        make(GpuTemp, 168.0, 124.0, 0.78, accent, KAWAII),
-        make(Ram, 10.0, 152.0, 0.72, time, KAWAII),
+        make(Time, 14.0, 172.0, 1.1, time, KAWAII),
+        make(Date, 16.0, 230.0, 0.8, muted, KAWAII),
+        make(Weekday, 128.0, 230.0, 0.8, muted, KAWAII),
+        make(CpuTemp, 14.0, 252.0, 0.9, accent, KAWAII),
+        make(GpuTemp, 126.0, 252.0, 0.9, accent, KAWAII),
+        make(Ram, 14.0, 286.0, 0.7, time, KAWAII),
     ]
 }
 
-fn anime_portrait(time: &str, muted: &str, accent: &str) -> Vec<LcdItem> {
+/// Только время и температуры, крупно.
+fn night() -> Vec<LcdItem> {
     use LcdKind::*;
     vec![
-        make(Time, 10.0, 6.0, 1.25, time, KAWAII),
-        make(Date, 12.0, 64.0, 0.85, muted, KAWAII),
-        make(Weekday, 100.0, 64.0, 0.8, muted, KAWAII),
-        make(CpuLoad, 8.0, 92.0, 0.75, accent, KAWAII),
-        make(CpuTemp, 128.0, 92.0, 0.75, accent, KAWAII),
-        make(GpuLoad, 8.0, 118.0, 0.75, accent, KAWAII),
-        make(GpuTemp, 128.0, 118.0, 0.75, accent, KAWAII),
-        make(Ram, 8.0, 144.0, 0.7, time, KAWAII),
+        make(Time, 56.0, 20.0, 1.6, "#FFFFFF", KAWAII),
+        make(Date, 74.0, 112.0, 0.85, "#B79AA8", KAWAII),
+        make(Weekday, 180.0, 112.0, 0.85, "#B79AA8", KAWAII),
+        make(CpuTemp, 34.0, 162.0, 1.15, "#FF9EC4", KAWAII),
+        make(GpuTemp, 178.0, 162.0, 1.15, "#FF9EC4", KAWAII),
+    ]
+}
+fn night_portrait() -> Vec<LcdItem> {
+    use LcdKind::*;
+    vec![
+        make(Time, 18.0, 36.0, 1.5, "#FFFFFF", KAWAII),
+        make(Date, 24.0, 124.0, 0.9, "#B79AA8", KAWAII),
+        make(Weekday, 24.0, 148.0, 0.9, "#B79AA8", KAWAII),
+        make(CpuTemp, 20.0, 200.0, 1.2, "#FF9EC4", KAWAII),
+        make(GpuTemp, 20.0, 248.0, 1.2, "#FF9EC4", KAWAII),
     ]
 }
 
-fn ascii(time: &str, muted: &str, accent: &str, text: &str) -> Vec<LcdItem> {
+/// Все датчики разом.
+fn sensors() -> Vec<LcdItem> {
     use LcdKind::*;
     vec![
-        make(Time, 16.0, 6.0, 1.4, time, MONO),
-        make(Date, 20.0, 82.0, 0.9, muted, MONO),
-        make(Weekday, 126.0, 82.0, 0.9, muted, MONO),
-        make(CpuLoad, 16.0, 112.0, 0.85, accent, MONO),
-        make(CpuTemp, 168.0, 112.0, 0.85, "", MONO),
-        make(GpuLoad, 16.0, 146.0, 0.85, accent, MONO),
-        make(GpuTemp, 168.0, 146.0, 0.85, "", MONO),
-        make(Ram, 16.0, 182.0, 0.75, text, MONO),
-        make(NetDown, 16.0, 214.0, 0.6, muted, MONO),
-        make(NetUp, 168.0, 214.0, 0.6, muted, MONO),
+        make(Time, 14.0, 6.0, 1.0, "#FFFFFF", KAWAII),
+        make(Date, 196.0, 20.0, 0.85, "#A9A3AE", KAWAII),
+        make(CpuBar, 16.0, 72.0, 1.15, "#FF9EC4", KAWAII),
+        make(GpuBar, 16.0, 97.0, 1.15, "#C9A6FF", KAWAII),
+        make(RamBar, 16.0, 122.0, 1.15, "#8FD3FF", KAWAII),
+        make(CpuTemp, 14.0, 150.0, 0.9, "", KAWAII),
+        make(GpuTemp, 168.0, 150.0, 0.9, "", KAWAII),
+        make(CpuPower, 14.0, 182.0, 0.75, "#FF9EC4", KAWAII),
+        make(GpuPower, 168.0, 182.0, 0.75, "#C9A6FF", KAWAII),
+        make(NetDown, 14.0, 211.0, 0.65, "#A9A3AE", KAWAII),
+        make(NetUp, 168.0, 211.0, 0.65, "#A9A3AE", KAWAII),
+    ]
+}
+fn sensors_portrait() -> Vec<LcdItem> {
+    use LcdKind::*;
+    vec![
+        make(Time, 14.0, 6.0, 1.2, "#FFFFFF", KAWAII),
+        make(Date, 16.0, 74.0, 0.85, "#A9A3AE", KAWAII),
+        make(CpuBar, 14.0, 106.0, 0.9, "#FF9EC4", KAWAII),
+        make(GpuBar, 14.0, 128.0, 0.9, "#C9A6FF", KAWAII),
+        make(RamBar, 14.0, 150.0, 0.9, "#8FD3FF", KAWAII),
+        make(CpuTemp, 14.0, 180.0, 0.95, "", KAWAII),
+        make(GpuTemp, 14.0, 214.0, 0.95, "", KAWAII),
+        make(CpuPower, 14.0, 250.0, 0.7, "#FF9EC4", KAWAII),
+        make(GpuPower, 126.0, 250.0, 0.7, "#C9A6FF", KAWAII),
+        make(NetDown, 14.0, 284.0, 0.7, "#A9A3AE", KAWAII),
     ]
 }
 
-fn ascii_portrait(time: &str, muted: &str, accent: &str, text: &str) -> Vec<LcdItem> {
-    use LcdKind::*;
-    vec![
-        make(Time, 14.0, 10.0, 1.25, time, MONO),
-        make(Date, 18.0, 80.0, 0.9, muted, MONO),
-        make(Weekday, 18.0, 104.0, 0.9, muted, MONO),
-        make(CpuLoad, 14.0, 142.0, 0.85, accent, MONO),
-        make(CpuTemp, 124.0, 142.0, 0.85, "", MONO),
-        make(GpuLoad, 14.0, 180.0, 0.85, accent, MONO),
-        make(GpuTemp, 124.0, 180.0, 0.85, "", MONO),
-        make(Ram, 14.0, 222.0, 0.75, text, MONO),
-        make(NetDown, 14.0, 262.0, 0.65, muted, MONO),
-        make(NetUp, 14.0, 288.0, 0.65, muted, MONO),
-    ]
-}
-
-macro_rules! theme {
-    ($name:expr, $top:expr, $bottom:expr, $f:ident, $fp:ident, ($($a:expr),*), $img:expr, $br:expr) => {
+macro_rules! photo {
+    ($name:expr, $top:expr, $bottom:expr, $image:expr, $x:expr, $time:expr, $muted:expr, $accent:expr) => {
         LcdTheme {
-            name: $name, top: $top, bottom: $bottom,
-            items: || $f($($a),*), portrait: Some(|| $fp($($a),*)),
-            image: $img, brightness: $br,
+            name: $name,
+            top: $top,
+            bottom: $bottom,
+            items: || beside($x, $time, $muted, $accent),
+            portrait: Some(|| below($x, $time, $muted, $accent)),
+            image: Some($image),
+            brightness: Some(100),
         }
     };
 }
 
 pub fn default_theme() -> LcdTheme {
-    LcdTheme {
-        name: "Классика",
-        top: "#10121A",
-        bottom: "#05060A",
-        items: LcdItem::default_layout,
-        portrait: Some(portrait_classic),
-        image: None,
-        brightness: None,
-    }
+    photo!("Шокола", "#3A1826", "#1C0B13", "Pink.jpg", 10.0, "#FFFFFF", "#F0C4D4", "#FF9EC4")
 }
 
 pub fn all_themes() -> Vec<LcdTheme> {
+    let plain = |name, top, bottom, items, portrait| LcdTheme {
+        name,
+        top,
+        bottom,
+        items,
+        portrait: Some(portrait),
+        image: None,
+        brightness: Some(100),
+    };
     vec![
         default_theme(),
-        theme!(
-            "ASCII",
-            "#F4F4F4",
-            "#DCDCDC",
-            ascii,
-            ascii_portrait,
-            ("#262626", "#6E6E6E", "#D94C86", "#3A3A3A"),
-            Some("AsciiArt.jpg"),
-            Some(100)
-        ),
-        theme!(
-            "ASCII ночь",
-            "#1C1C1C",
-            "#0C0C0C",
-            ascii,
-            ascii_portrait,
-            ("#F2F2F2", "#9A9A9A", "#FF8FB8", "#D6D6D6"),
-            Some("AsciiArtDark.jpg"),
-            Some(70)
-        ),
-        theme!(
-            "Терминал",
-            "#161616",
-            "#0A0A0A",
-            ascii,
-            ascii_portrait,
-            ("#E6E6E6", "#7A7A7A", "#FF8FB8", "#BDBDBD"),
-            None,
-            None
-        ),
-        theme!(
-            "Манга",
-            "#141414",
-            "#080808",
-            ascii,
-            ascii_portrait,
-            ("#FFFFFF", "#B4B4B4", "#FF8FB8", "#E6E6E6"),
-            Some("ArtMangaDark.jpg"),
-            Some(55)
-        ),
-        theme!(
-            "Точки",
-            "#141414",
-            "#080808",
-            ascii,
-            ascii_portrait,
-            ("#FFFFFF", "#B4B4B4", "#FF8FB8", "#E6E6E6"),
-            Some("ArtDotsDark.jpg"),
-            Some(60)
-        ),
-        theme!(
-            "Хина",
-            "#8E6A7E",
-            "#5A3E4F",
-            anime,
-            anime_portrait,
-            ("#5E4652", "#A2798A", "#D9608D"),
-            Some("AnimeHina.gif"),
-            Some(100)
-        ),
-        theme!(
-            "Кружево",
-            "#8C7A82",
-            "#5A4A52",
-            anime,
-            anime_portrait,
-            ("#57474F", "#9C8894", "#B0798F"),
-            Some("AnimeLace.gif"),
-            Some(100)
-        ),
-        theme!(
-            "Взгляд",
-            "#8C7A82",
-            "#5A4A52",
-            anime,
-            anime_portrait,
-            ("#57474F", "#9C8894", "#B0798F"),
-            Some("AnimeEyes.gif"),
-            Some(100)
-        ),
-        theme!(
-            "Ушки",
-            "#B08A76",
-            "#6B4A3F",
-            anime,
-            anime_portrait,
-            ("#6B4A3F", "#A98476", "#E0798F"),
-            Some("AnimeEars.gif"),
-            Some(100)
-        ),
-        theme!(
-            "Мейд",
-            "#8A8492",
-            "#4E4550",
-            anime,
-            anime_portrait,
-            ("#4E4550", "#908494", "#8D7A95"),
-            Some("AnimeMaid.gif"),
-            Some(100)
-        ),
-        theme!(
-            "Тепло",
-            "#7A5A4E",
-            "#402822",
-            anime,
-            anime_portrait,
-            ("#FFF3EA", "#E9CEC2", "#FFC1A0"),
-            Some("AnimeWarm.jpg"),
-            Some(100)
-        ),
+        photo!("Зимняя", "#2A2440", "#141024", "Winter.jpg", 10.0, "#FFFFFF", "#C9C6E2", "#FFB3BE"),
+        photo!("Готика", "#17171A", "#08080A", "Gothic.jpg", 10.0, "#FFFFFF", "#A9A9B0", "#E9E9EE"),
+        photo!("Скетч", "#FAF0F4", "#EBD8E0", "Sketch.jpg", 10.0, "#4A3038", "#8C6B78", "#C7507F"),
+        photo!("Горничная", "#3E2230", "#1E1018", "Maid.jpg", 176.0, "#FFFFFF", "#E6C3D0", "#FF9EC4"),
+        plain("Ночь", "#241019", "#070406", night, night_portrait),
+        plain("Датчики", "#17141B", "#08070A", sensors, sensors_portrait),
     ]
+}
+
+/// Темы из старых версий удалены: вместо них первая из новых. Свои картинки не трогаем.
+pub fn replace_old_theme(s: &mut crate::settings::Settings) {
+    let gone = s.cooler_theme.as_deref().is_some_and(|n| find_theme(n).is_none());
+    let lost = s
+        .cooler_background
+        .as_deref()
+        .and_then(crate::pump_art::resource_name)
+        .is_some_and(|n| crate::pump_art::bytes(n).is_none());
+    if gone || lost {
+        let own = s.cooler_background.clone().filter(|_| !lost);
+        apply_theme_background(&default_theme(), s);
+        if own.is_some() {
+            s.cooler_background = own;
+        } else {
+            s.cooler_layout = None;
+        }
+    }
 }
 
 /// ApplyTheme из MainWindow.Cooler.cs (без раскладки): цвета фона, встроенная картинка и яркость темы.
@@ -743,8 +668,8 @@ impl Canvas<'_> {
                         if fx < x || fx > x + w || fy < y || fy > y + h {
                             continue;
                         }
-                        let cx = fx.clamp(x + r, x + w - r);
-                        let cy = fy.clamp(y + r, y + h - r);
+                        let cx = fx.clamp(x + r, (x + w - r).max(x + r));
+                        let cy = fy.clamp(y + r, (y + h - r).max(y + r));
                         if (fx - cx).powi(2) + (fy - cy).powi(2) <= r * r {
                             cover += 1;
                         }
@@ -1030,12 +955,59 @@ mod tests {
 
     #[test]
     fn themes_and_colors() {
-        assert_eq!(all_themes().len(), 12);
-        assert!(find_theme("тепло").is_some());
+        assert_eq!(all_themes().len(), 7);
+        assert!(find_theme("зимняя").is_some());
         assert_eq!(parse_color("#4DA3FF"), Some((0x4D, 0xA3, 0xFF)));
         assert_eq!(parse_color("FF4DA3FF"), Some((0x4D, 0xA3, 0xFF)));
         assert_eq!(parse_color(""), None);
         assert_eq!(LcdItem::default_layout().len(), 7);
+    }
+
+    #[test]
+    fn nearly_empty_bar_does_not_panic() {
+        let mut fonts = Fonts::default();
+        for scale in [0.55, 0.58, 0.9, 1.1, 1.15] {
+            for load in 0..12 {
+                let s = Snapshot { cpu_load: f64::from(load), ..Default::default() };
+                let bar = LcdItem { x: 14.3, y: 29.7, scale, ..LcdItem::create(LcdKind::CpuBar) };
+                render(320, 240, &[bar], &s, &t(), Background::Gradient((0, 0, 0), (0, 0, 0)), 1.0, &mut fonts);
+            }
+        }
+    }
+
+    #[test]
+    fn old_themes_become_new_ones() {
+        let mut s = crate::settings::Settings {
+            cooler_theme: Some("ASCII ночь".into()),
+            cooler_background: Some("pack://application:,,,/Assets/AsciiArtDark.jpg".into()),
+            cooler_layout: Some(serde_json::json!([])),
+            ..Default::default()
+        };
+        replace_old_theme(&mut s);
+        assert_eq!(s.cooler_theme.as_deref(), Some("Шокола"));
+        assert!(s.cooler_layout.is_none());
+        let bg = s.cooler_background.clone().unwrap();
+        assert!(crate::cooler::load_image(std::path::Path::new(&bg), 320, 240, 0, true, 0).is_ok());
+        // Своя картинка остаётся.
+        s.cooler_theme = Some("Хина".into());
+        s.cooler_background = Some("C:/кот.gif".into());
+        replace_old_theme(&mut s);
+        assert_eq!(s.cooler_background.as_deref(), Some("C:/кот.gif"));
+    }
+
+    #[test]
+    fn every_theme_fits_its_screen() {
+        let mut fonts = Fonts::default();
+        let s = sample_snapshot();
+        for t in all_themes() {
+            for (w, h) in [(320, 240), (240, 320)] {
+                for i in &layout_for(&t, w, h) {
+                    let (x, y, bw, bh) = bounds(i, &s, &self::t(), &mut fonts);
+                    let ok = x + bw <= f64::from(w) + 1.0 && y + bh <= f64::from(h) + 8.0;
+                    assert!(ok, "{} {w}x{h} {:?}: {x} {y} {bw} {bh}", t.name, i.kind);
+                }
+            }
+        }
     }
 
     #[test]

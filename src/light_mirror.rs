@@ -148,6 +148,15 @@ pub fn custom(mode: i32, speed: i32, direction: i32, scale: f64, seconds: f64) {
     });
 }
 
+/// Номер своего радужного эффекта, который сейчас идёт кадрами.
+pub fn custom_mode() -> Option<i32> {
+    let s = lock();
+    if !live_fresh(&s) {
+        return None;
+    }
+    s.custom.map(|c| c.mode)
+}
+
 /// Цвет своего радужного эффекта в точке вентилятора, как его видно глазом, с яркостью клавиатуры
 /// (CustomSample в C#). None — такого эффекта нет или кадры перестали идти.
 pub fn custom_sample(x: f64, y: f64, ring: f64) -> Option<Rgb> {
@@ -493,8 +502,8 @@ fn effect_at_time(e: &EffectState, rate: f64, seconds: f64, x: f64, y: f64, seed
             h = d * 360.0 - phase * 120.0;
         }
         11 | 18 => {
-            // перекат, наклон — диагональные полосы
-            let t = x * 0.75 + y * 0.45;
+            // перекат, наклон — полосы слева направо, на клавишах с небольшим скосом
+            let t = d * 0.75 + (y - 0.5) * 0.45;
             k = 0.25 + 0.75 * wave(t * 1.3 - phase);
             h = t * 300.0 - phase * 120.0;
         }
