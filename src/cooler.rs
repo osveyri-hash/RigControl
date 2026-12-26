@@ -7,6 +7,7 @@
 use hidapi::{HidApi, HidDevice};
 use image::imageops::{self, FilterType};
 use image::{AnimationDecoder, DynamicImage, RgbImage, RgbaImage};
+use std::borrow::Cow;
 use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
@@ -20,9 +21,49 @@ pub const DEFAULT_CHUNK: usize = 512;
 pub const MAX_FRAMES: usize = 300;
 
 /// Один кадр для экрана помпы: готовая картинка и задержка показа.
+/// Кадры гифки лежат сжатыми: 60 несжатых кадров 640×480 — это больше 50 МБ памяти.
 pub struct LcdFrame {
-    pub image: RgbImage,
+    pixels: Pixels,
     pub delay_ms: u32,
+}
+
+enum Pixels {
+    Raw(RgbImage),
+    Jpeg(Vec<u8>, (u32, u32)),
+}
+
+impl LcdFrame {
+    pub fn new(image: RgbImage, delay_ms: u32) -> Self {
+        Self {
+            pixels: Pixels::Raw(image),
+            delay_ms,
+        }
+    }
+
+    /// Кадр гифки: распаковывается, только когда его показывают.
+    fn packed(image: RgbImage, delay_ms: u32) -> Self {
+        match encode_jpeg(&image, 92) {
+            Ok(mut jpeg) => {
+                jpeg.shrink_to_fit();
+                Self {
+                    pixels: Pixels::Jpeg(jpeg, image.dimensions()),
+                    delay_ms,
+                }
+            }
+            Err(_) => Self::new(image, delay_ms),
+        }
+    }
+
+    pub fn image(&self) -> Cow<'_, RgbImage> {
+        match &self.pixels {
+            Pixels::Raw(image) => Cow::Borrowed(image),
+            Pixels::Jpeg(jpeg, (w, h)) => Cow::Owned(
+                image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+                    .map(DynamicImage::into_rgb8)
+                    .unwrap_or_else(|_| RgbImage::new(*w, *h)),
+            ),
+        }
+    }
 }
 
 pub struct CoolerLcd {
@@ -400,41 +441,43 @@ pub fn load_bytes(
         (width, height)
     };
     if gif {
-        let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
-            .map_err(|e| format!("GIF: {e}"))?;
-        // Не больше MAX_FRAMES кадров ещё до декодирования: длинная большая гифка не съест память.
-        let frames = decoder
-            .into_frames()
-            .take(MAX_FRAMES)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("GIF: {e}"))?;
-        if frames.is_empty() {
+        let err = |e: image::ImageError| format!("GIF: {e}");
+        let open = || {
+            image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
+                .map(|d| d.into_frames().take(MAX_FRAMES))
+                .map_err(err)
+        };
+        // Гифку читаем дважды: сначала только задержки, потом нужные кадры по одному.
+        // Все кадры сразу в полном размере занимали бы сотни мегабайт.
+        let mut timed = Vec::new();
+        for (i, f) in open()?.enumerate() {
+            timed.push((i, gif_delay_ms(f.map_err(err)?.delay())));
+        }
+        if timed.is_empty() {
             return Err("В файле нет ни одного кадра".into());
         }
-        let timed = frames
-            .into_iter()
-            .map(|f| {
-                let delay = gif_delay_ms(f.delay());
-                (f, delay)
-            })
-            .collect();
-        // Прореживаем до вписывания в экран: вписываются и поворачиваются только оставшиеся кадры.
-        return Ok(thin(timed, keep)
-            .into_iter()
-            .map(|(f, delay)| {
+        let kept = thin(timed, keep);
+        let mut out = Vec::with_capacity(kept.len());
+        let mut wanted = kept.into_iter().peekable();
+        for (i, f) in open()?.enumerate() {
+            let Some(&(next, delay)) = wanted.peek() else {
+                break;
+            };
+            let f = f.map_err(err)?;
+            if i == next {
+                wanted.next();
                 let img = DynamicImage::ImageRgba8(f.into_buffer());
-                LcdFrame {
-                    image: rotate(compose(&img, draw_w, draw_h, crop), rotation),
-                    delay_ms: delay.max(20),
-                }
-            })
-            .collect());
+                let img = rotate(compose(&img, draw_w, draw_h, crop), rotation);
+                out.push(LcdFrame::packed(img, delay.max(20)));
+            }
+        }
+        return Ok(out);
     }
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
-    Ok(vec![LcdFrame {
-        image: rotate(compose(&img, draw_w, draw_h, crop), rotation),
-        delay_ms: 1000,
-    }])
+    Ok(vec![LcdFrame::new(
+        rotate(compose(&img, draw_w, draw_h, crop), rotation),
+        1000,
+    )])
 }
 
 /// Прореживание кадров, как GifFrames.Decode(keep) в C#: кадр i попадает в группу i·keep/всего,
@@ -477,6 +520,44 @@ mod tests {
         assert_eq!(t.iter().map(|f| f.1).sum::<u32>(), 1000);
         assert_eq!(super::thin(frames.clone(), 0).len(), 10);
         assert_eq!(super::thin(frames, 60).len(), 10);
+    }
+
+    #[test]
+    fn gif_frames_are_kept_small_and_look_the_same() {
+        let picture = |i: u32| {
+            RgbaImage::from_fn(200, 150, |x, y| {
+                image::Rgba([(x + i * 10) as u8, y as u8, 90, 255])
+            })
+        };
+        let mut gif = Vec::new();
+        {
+            let mut e = image::codecs::gif::GifEncoder::new(&mut gif);
+            for i in 0..10 {
+                let delay = image::Delay::from_numer_denom_ms(100, 1);
+                e.encode_frame(image::Frame::from_parts(picture(i), 0, 0, delay))
+                    .unwrap();
+            }
+        }
+        let frames = load_bytes(&gif, true, 200, 150, 0, true, 4).unwrap();
+        // Те же кадры и задержки, что у thin: 0, 3, 5, 8.
+        let delays: Vec<u32> = frames.iter().map(|f| f.delay_ms).collect();
+        assert_eq!(delays, [300, 200, 300, 200]);
+        for (f, i) in frames.iter().zip([0, 3, 5, 8]) {
+            let Pixels::Jpeg(data, _) = &f.pixels else {
+                panic!("кадр гифки лежит несжатым");
+            };
+            assert!(data.len() * 4 < 200 * 150 * 3);
+            let (shown, source) = (f.image(), picture(i));
+            assert_eq!(shown.dimensions(), (200, 150));
+            let diff: u64 = shown
+                .pixels()
+                .zip(source.pixels())
+                .map(|(a, b)| (0..3).map(|c| u64::from(a[c].abs_diff(b[c]))).sum::<u64>())
+                .sum();
+            assert!(diff / (200 * 150 * 3) < 8, "кадр {i}: {diff}");
+        }
+        let turned = load_bytes(&gif, true, 200, 150, 90, true, 1).unwrap();
+        assert_eq!((turned.len(), turned[0].image().dimensions()), (1, (200, 150)));
     }
 
     #[test]

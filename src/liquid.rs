@@ -45,6 +45,14 @@ pub fn photo(ctx: &Context) -> Option<TextureHandle> {
     scene(ctx).wall.map(|w| w.photo)
 }
 
+/// Окно закрыто в трей: отпустить текстуры фона.
+pub fn release(ctx: &Context) {
+    let mut sc = scene(ctx);
+    sc.wall = None;
+    ctx.data_mut(|d| d.insert_temp(Id::new("optics"), sc));
+    wallpaper::release(ctx);
+}
+
 /// Попросить следующий кадр не раньше чем через `ms`. egui вычитает из паузы длительность кадра,
 /// поэтому «16 мс» превращались в ноль и окно рисовалось с частотой монитора. Без фокуса — реже.
 pub fn next_frame(ctx: &Context, ms: u64) {

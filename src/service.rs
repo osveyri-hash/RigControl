@@ -461,7 +461,7 @@ fn pump_loop(s: &Settings, stop: &AtomicBool, st: &Status) -> Result<(), String>
             while !stop.load(Ordering::Relaxed) {
                 let tick = Instant::now();
                 let f = &frames[i % frames.len()];
-                lcd.send_image(&f.image)?;
+                lcd.send_image(&f.image())?;
                 count(&lcd, &mut sent);
                 // Одиночную картинку повторяем дважды в секунду — иначе помпа уходит на логотип.
                 let delay = if frames.len() == 1 {
@@ -577,8 +577,9 @@ fn pump_loop(s: &Settings, stop: &AtomicBool, st: &Status) -> Result<(), String>
         };
         let sig = format!("{}|{bg_index}", lcdscene::signature(&items, &snap, &now));
         if sig != last_sig || last_frame.is_none() {
-            let background = match bg.get(bg_index) {
-                Some(f) => lcdscene::Background::Image(&f.image),
+            let picture = bg.get(bg_index).map(|f| f.image());
+            let background = match &picture {
+                Some(img) => lcdscene::Background::Image(img),
                 None => lcdscene::Background::Gradient(top, bottom),
             };
             last_frame = Some(rotate(

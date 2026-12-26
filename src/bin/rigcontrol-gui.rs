@@ -167,13 +167,15 @@ fn restore(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-/// Предпросмотр «Картинка или гифка»: ключ (путь|обрезка), кадры с задержками, всего кадров, начало.
-type PumpPreview = (
-    String,
-    Vec<(egui::TextureHandle, u64)>,
-    usize,
-    std::time::Instant,
-);
+/// Предпросмотр «Картинка или гифка»: в видеопамяти только кадр, который сейчас на экране.
+struct PumpPreview {
+    /// Путь, обрезка и размер экрана.
+    key: String,
+    frames: Vec<cooler::LcdFrame>,
+    /// Номер показанного кадра и его текстура.
+    shown: Option<(usize, egui::TextureHandle)>,
+    started: std::time::Instant,
+}
 
 struct App {
     s: Settings,
@@ -252,7 +254,7 @@ struct App {
     pump_reset: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     /// Миниатюры тем экрана помпы.
     theme_thumbs: std::collections::HashMap<&'static str, Option<egui::TextureHandle>>,
-    /// Предпросмотр режима «Картинка или гифка»: ключ (путь|обрезка), кадры, всего кадров, начало.
+    /// Предпросмотр режима «Картинка или гифка».
     pump_preview: Option<PumpPreview>,
     mic: Option<MicPanel>,
     tray: Option<tray_icon::TrayIcon>,
@@ -521,6 +523,7 @@ impl App {
             }
             Tab::Keyboard => {
                 self.painter.release();
+                self.scr_release();
                 true
             }
             Tab::Devices => {
@@ -529,6 +532,10 @@ impl App {
             }
             Tab::Microphone => {
                 self.mic = None;
+                false
+            }
+            Tab::Mouse => {
+                self.mouse.release();
                 false
             }
             _ => false,
@@ -544,6 +551,25 @@ impl App {
                 memory::trim();
             });
         }
+    }
+
+    /// Окно закрыли в трей: отдать все картинки. При открытии они загрузятся снова.
+    fn release_window(&mut self, ctx: &egui::Context) {
+        self.pump_preview = None;
+        self.theme_thumbs.clear();
+        self.editor.release();
+        self.painter.release();
+        self.mouse.release();
+        self.art = DeviceArt::default();
+        self.led_art = Default::default();
+        self.logo = None;
+        self.scr_release();
+        self.entered = -1.;
+        liquid::release(ctx);
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(3));
+            memory::trim();
+        });
     }
 
     fn save(&mut self) {
@@ -942,6 +968,7 @@ impl App {
     }
 
     fn ui_keyboard(&mut self, ui: &mut egui::Ui) {
+        self.scr_ensure();
         let ks = self.kb.state();
         if !ks.connected() {
             kit::block(ui, "", |ui| {
@@ -1203,15 +1230,27 @@ impl App {
         self.scr_tex = None;
     }
 
-    /// «Экран» (левая колонка): предпросмотр 128×128, выбор файла, кадр, число кадров, заливка, часы.
-    fn ui_screen(&mut self, ui: &mut egui::Ui) {
-        // Картинка экрана — при первом входе на страницу, а не при запуске программы.
+    /// Картинка экрана — при входе на страницу, а не при запуске программы.
+    fn scr_ensure(&mut self) {
         if !self.scr_loaded {
             self.scr_loaded = true;
             if !self.scr_path.is_empty() {
                 self.scr_load();
             }
         }
+    }
+
+    /// Отдать кадры экранчика. Файл, который не открылся, повторно не читаем: ошибку уже показали.
+    fn scr_release(&mut self) {
+        self.scr_tex = None;
+        if !self.scr_frames.is_empty() {
+            self.scr_frames = Vec::new();
+            self.scr_loaded = false;
+        }
+    }
+
+    /// «Экран» (левая колонка): предпросмотр 128×128, выбор файла, кадр, число кадров, заливка, часы.
+    fn ui_screen(&mut self, ui: &mut egui::Ui) {
         let dropped = ui
             .ctx()
             .input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()));
@@ -1843,64 +1882,75 @@ impl App {
         }
         let (pw, ph) = rigcontrol_core::service::scene_size(self.s.cooler_size, self.s.cooler_rotation);
         let key = format!("{path}|{}|{pw}x{ph}", self.s.crop);
-        if self
-            .pump_preview
-            .as_ref()
-            .map(|p| p.0 != key)
-            .unwrap_or(true)
-        {
+        if self.pump_preview.as_ref().is_none_or(|p| p.key != key) {
             let frames =
                 cooler::load_image(std::path::Path::new(&path), pw, ph, 0, self.s.crop, 60)
                     .unwrap_or_default();
-            let ctx = ui.ctx().clone();
-            let tex: Vec<(egui::TextureHandle, u64)> = frames
-                .iter()
-                .take(120)
-                .enumerate()
-                .map(|(n, f)| {
-                    let c = egui::ColorImage::from_rgb(
-                        [f.image.width() as usize, f.image.height() as usize],
-                        f.image.as_raw(),
-                    );
-                    (
-                        ctx.load_texture(format!("pump_img_{n}"), c, egui::TextureOptions::LINEAR),
-                        u64::from(f.delay_ms.max(20)),
-                    )
-                })
-                .collect();
-            self.pump_preview = Some((key, tex, frames.len(), std::time::Instant::now()));
+            self.pump_preview = Some(PumpPreview {
+                key,
+                frames,
+                shown: None,
+                started: std::time::Instant::now(),
+            });
         }
-        let Some((_, tex, count, t0)) = &self.pump_preview else {
+        let Some(PumpPreview {
+            frames,
+            shown,
+            started,
+            ..
+        }) = &mut self.pump_preview
+        else {
             return;
         };
-        if tex.is_empty() {
+        if frames.is_empty() {
             ui.label(egui::RichText::new("Не удалось открыть файл.").color(kit::colors().bad));
             return;
         }
-        let total: u64 = tex.iter().map(|t| t.1).sum();
+        let delay = |f: &cooler::LcdFrame| u64::from(f.delay_ms.max(20));
         let mut idx = 0;
-        if tex.len() > 1 {
-            let mut t = t0.elapsed().as_millis() as u64 % total.max(1);
-            for (n, f) in tex.iter().enumerate() {
-                if t < f.1 {
+        if frames.len() > 1 {
+            let total: u64 = frames.iter().map(delay).sum();
+            let mut t = started.elapsed().as_millis() as u64 % total.max(1);
+            for (n, f) in frames.iter().enumerate() {
+                if t < delay(f) {
                     idx = n;
                     break;
                 }
-                t -= f.1;
+                t -= delay(f);
             }
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
+        if shown.as_ref().is_none_or(|(n, _)| *n != idx) {
+            let img = frames[idx].image();
+            let img = egui::ColorImage::from_rgb(
+                [img.width() as usize, img.height() as usize],
+                img.as_raw(),
+            );
+            match shown {
+                Some((n, tex)) => {
+                    tex.set(img, egui::TextureOptions::LINEAR);
+                    *n = idx;
+                }
+                None => {
+                    let tex = ui.ctx().load_texture("pump_img", img, egui::TextureOptions::LINEAR);
+                    *shown = Some((idx, tex));
+                }
+            }
+        }
+        let Some((_, tex)) = shown else {
+            return;
+        };
         let (pw, ph) = rigcontrol_core::service::scene_size(self.s.cooler_size, self.s.cooler_rotation);
         let k = (ui.available_width() / pw as f32).min(300.0 / ph as f32);
         let line = egui::vec2(ui.available_width(), ph as f32 * k);
         let (line, _) = ui.allocate_exact_size(line, egui::Sense::hover());
         let rect = egui::Rect::from_center_size(line.center(), egui::vec2(pw as f32 * k, ph as f32 * k));
-        egui::Image::from_texture(egui::load::SizedTexture::from_handle(&tex[idx].0))
+        egui::Image::from_texture(egui::load::SizedTexture::from_handle(tex))
             .rounding(10.0)
             .paint_at(ui, rect);
         ui.add_space(6.0);
-        ui.label(muted_text(if *count > 1 {
-            format!("Гифка: {count} кадр.")
+        ui.label(muted_text(if frames.len() > 1 {
+            format!("Гифка: {} кадр.", frames.len())
         } else {
             "Картинка".to_string()
         }));
@@ -3238,6 +3288,7 @@ impl eframe::App for App {
             if !self.hide_sent {
                 ctx.send_viewport_cmd(V::Visible(false));
                 self.hide_sent = true;
+                self.release_window(ctx);
             }
             return;
         }
@@ -3259,6 +3310,11 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         if self.entered < 0. {
             self.entered = now;
+            // Окно только что открылось: то, что было нужно лишь для запуска, отдаём системе.
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(10));
+                memory::trim();
+            });
         }
         let progress = if self.s.motion {
             ((now - self.entered) as f32 / 0.29).clamp(0., 1.)

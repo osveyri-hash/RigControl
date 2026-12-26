@@ -298,7 +298,7 @@ fn play_pump(
         }
         let tick = Instant::now();
         let frame = &frames[i % frames.len()];
-        lcd.send_image(&frame.image)?;
+        lcd.send_image(&frame.image())?;
         if let Some(rest) = Duration::from_millis(frame.delay_ms as u64).checked_sub(tick.elapsed())
         {
             std::thread::sleep(rest);
@@ -335,10 +335,10 @@ fn run_pump(args: &[String]) -> Result<(), String> {
                 eprint!("Внимание: {}", lcd.diagnostics());
             }
             let (w, h) = lcd.resolution;
-            let frame = cooler::LcdFrame {
-                image: cooler::solid(w, h, protocol::parse_color(Some(hex), (0, 0, 0))),
-                delay_ms: 1000,
-            };
+            let frame = cooler::LcdFrame::new(
+                cooler::solid(w, h, protocol::parse_color(Some(hex), (0, 0, 0))),
+                1000,
+            );
             play_pump(
                 &mut lcd,
                 std::slice::from_ref(&frame),
@@ -547,7 +547,8 @@ fn run_pump(args: &[String]) -> Result<(), String> {
                 Some(p) => Some(
                     cooler::load_image(std::path::Path::new(p), w, h, 0, true, 100)?
                         .remove(0)
-                        .image,
+                        .image()
+                        .into_owned(),
                 ),
                 None => None,
             };

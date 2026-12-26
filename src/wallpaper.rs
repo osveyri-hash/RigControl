@@ -44,12 +44,12 @@ fn toned(img: &DynamicImage) -> RgbImage {
     img
 }
 
-fn upload(ctx: &Context, name: &str, img: &RgbImage) -> TextureHandle {
+fn upload(ctx: &Context, name: &str, img: &RgbImage, options: TextureOptions) -> TextureHandle {
     let size = [img.width() as usize, img.height() as usize];
     ctx.load_texture(
         name,
         ColorImage::from_rgb(size, img.as_raw()),
-        SMOOTH,
+        options,
     )
 }
 
@@ -101,12 +101,18 @@ pub fn ensure(ctx: &Context, path: Option<&str>) -> (Option<Wallpaper>, Option<S
     let photo = img.resize(640, 640, FilterType::Lanczos3).to_rgb8();
     let w = Wallpaper {
         key,
-        sharp: upload(ctx, "wall", &full),
-        blur: upload(ctx, "wall-blur", &imageops::blur(&small, 4.5)),
-        photo: upload(ctx, "wall-photo", &photo),
+        // Фон растянут на всё окно и мельче почти не бывает: уменьшенные копии ему не нужны.
+        sharp: upload(ctx, "wall", &full, TextureOptions::LINEAR),
+        blur: upload(ctx, "wall-blur", &imageops::blur(&small, 4.5), TextureOptions::LINEAR),
+        photo: upload(ctx, "wall-photo", &photo, SMOOTH),
     };
     ctx.data_mut(|d| d.insert_temp(id, w.clone()));
     (Some(w), error)
+}
+
+/// Окно закрыто в трей: текстуры фона не нужны, при открытии подготовятся снова.
+pub fn release(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<Wallpaper>(Id::new("wallpaper")));
 }
 
 #[cfg(test)]

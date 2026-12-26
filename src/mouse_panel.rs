@@ -610,6 +610,11 @@ impl MousePanel {
         }
     }
 
+    /// Ушли со страницы или закрыли окно: картинка мыши загрузится снова при входе.
+    pub fn release(&mut self) {
+        self.picture = None;
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<String> {
         let mut msg = self.pump_op();
         let reading = self.pump();

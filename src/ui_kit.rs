@@ -102,12 +102,15 @@ pub fn veil(alpha: u8) -> Color32 {
     }
 }
 
-fn font_file(names: &[&str]) -> Option<Vec<u8>> {
+/// Файл шрифта на всё время работы программы. Из своей памяти egui делает ещё одну копию файла,
+/// а статический читает на месте.
+fn font_file(names: &[&str]) -> Option<&'static [u8]> {
     let dir = std::env::var_os("WINDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| "C:\\Windows".into())
         .join("Fonts");
-    names.iter().find_map(|n| std::fs::read(dir.join(n)).ok())
+    let data = names.iter().find_map(|n| std::fs::read(dir.join(n)).ok())?;
+    Some(Box::leak(data.into_boxed_slice()))
 }
 
 /// Шрифты как в C#: Segoe UI (KawaiiFont = «Segoe UI Variable Text, Segoe UI»), Segoe UI Semibold
@@ -123,7 +126,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     if let Some(data) = font_file(&["segoeui.ttf"]) {
         fonts
             .font_data
-            .insert("segoe".into(), FontData::from_owned(data));
+            .insert("segoe".into(), FontData::from_static(data));
         if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
             list.insert(0, "segoe".into());
         }
@@ -132,7 +135,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     if let Some(data) = font_file(&["seguisb.ttf", "segoeuib.ttf"]) {
         fonts
             .font_data
-            .insert("segoe-semibold".into(), FontData::from_owned(data));
+            .insert("segoe-semibold".into(), FontData::from_static(data));
         semibold.insert(0, "segoe-semibold".into());
     } else if fonts.font_data.contains_key("segoe") {
         semibold.insert(0, "segoe".into());

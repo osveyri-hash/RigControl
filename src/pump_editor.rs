@@ -12,7 +12,6 @@ use crate::lcdscene::{self, Background, Fonts, LcdItem, LcdKind, KIND_ORDER};
 use crate::settings::Settings;
 use crate::ui_kit as kit;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2};
-use image::RgbImage;
 use std::path::Path;
 
 const FONTS: &[&str] = &[
@@ -54,7 +53,7 @@ pub struct PumpEditor {
 /// Точка сцены (x, y).
 type Point = (f64, f64);
 /// Фон: путь, размер, кадры с задержками (мс), общая длина гифки (мс).
-type Backdrop = (String, (u32, u32), Vec<(RgbImage, u64)>, u64);
+type Backdrop = (String, (u32, u32), Vec<cooler::LcdFrame>, u64);
 
 fn theme_of(s: &Settings) -> lcdscene::LcdTheme {
     s.cooler_theme
@@ -135,24 +134,21 @@ impl PumpEditor {
         self.reset_to_theme(s);
     }
 
-    /// Фон на момент t: кадр гифки по времени или картинка. None — градиент.
-    fn background(&mut self, s: &Settings) -> Option<(usize, &RgbImage)> {
+    /// Номер кадра фона на момент t (у картинки 0). None — градиент.
+    fn background(&mut self, s: &Settings) -> Option<usize> {
         let path = s
             .cooler_background
             .clone()
             .filter(|p| !p.trim().is_empty())?;
         let fresh = matches!(&self.bg, Some((p, sz, _, _)) if *p == path && *sz == self.base);
         if !fresh {
-            let frames: Vec<(RgbImage, u64)> =
+            let frames =
                 cooler::load_image(Path::new(&path), self.base.0, self.base.1, 0, true, 100)
-                    .ok()?
-                    .into_iter()
-                    .map(|f| (f.image, u64::from(f.delay_ms.max(20))))
-                    .collect();
+                    .ok()?;
             if frames.is_empty() {
                 return None;
             }
-            let total = frames.iter().map(|f| f.1).sum();
+            let total = frames.iter().map(|f| u64::from(f.delay_ms.max(20))).sum();
             self.bg = Some((path, self.base, frames, total));
         }
         let (_, _, frames, total) = self.bg.as_ref()?;
@@ -160,14 +156,15 @@ impl PumpEditor {
         if frames.len() > 1 && *total > 0 {
             let mut t = self.started.elapsed().as_millis() as u64 % total;
             for (n, f) in frames.iter().enumerate() {
-                if t < f.1 {
+                let delay = u64::from(f.delay_ms.max(20));
+                if t < delay {
                     idx = n;
                     break;
                 }
-                t -= f.1;
+                t -= delay;
             }
         }
-        frames.get(idx).map(|f| (idx, &f.0))
+        Some(idx)
     }
 
     /// Ушли со страницы помпы: отдать картинку предпросмотра, кадры фона и шрифты (раскладка и история остаются).
@@ -266,7 +263,7 @@ impl PumpEditor {
             .or_else(|| lcdscene::parse_color(theme.bottom))
             .unwrap_or((5, 6, 10));
         let k = s.cooler_brightness.clamp(0, 100) as f64 / 100.0;
-        let frame_no = self.background(s).map(|b| b.0);
+        let frame_no = self.background(s);
         let values = lcdscene::signature(&self.items, &snap, &now);
         let sig = format!(
             "{before}|{values}|{:?}|{frame_no:?}|{top:?}{bottom:?}{k}|{}|{w}x{h}",
@@ -274,7 +271,9 @@ impl PumpEditor {
             now.format("%H%M%S")
         );
         if sig != self.sig || self.tex.is_none() {
-            let bg = self.background(s).map(|b| b.1.clone());
+            let bg = frame_no
+                .and_then(|n| self.bg.as_ref()?.2.get(n))
+                .map(|f| f.image());
             let background = match &bg {
                 Some(img) => Background::Image(img),
                 None => Background::Gradient(top, bottom),
