@@ -24,6 +24,7 @@
 //! - [`settings`] — Settings.cs: settings.json (совместим с C#-версией)
 //! - [`logfile`]  — LogFile.cs: журналы текущего дня
 //! - [`autostart`] — Autostart.cs: автозапуск через планировщик
+//! - [`updater`]  — обновление из приложения: релиз на GitHub, проверка, замена файлов
 //! - [`service`]  — ARGB и экран помпы по settings.json (потоки)
 //! - [`host`], [`service_link`] — фоновая служба rigcontrol-service.exe и её связь с окном
 //! - [`timing`]   — TimerResolution.cs: точный таймер и ровный шаг кадров
@@ -85,10 +86,11 @@ pub mod timing;
 pub mod liquid;
 #[cfg(feature = "gui")]
 pub mod ui_kit;
+pub mod updater;
 #[cfg(feature = "gui")]
 pub mod wallpaper;
 #[cfg(feature = "gui")]
 pub mod microphone;
 
 /// Цвет (R, G, B), как кортеж `(byte R, byte G, byte B)` в C#.
-pub type Rgb = (u8, u8, u8);
+pub type Rgb = (u8, u8, u8);

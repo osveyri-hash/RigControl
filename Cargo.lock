@@ -3268,13 +3268,14 @@ dependencies = [
 
 [[package]]
 name = "rigcontrol-core"
-version = "0.43.0"
+version = "0.44.0"
 dependencies = [
  "ab_glyph",
  "chrono",
  "eframe",
  "hidapi",
  "image",
+ "miniz_oxide 0.8.9",
  "pd200x-core",
  "raw-window-handle",
  "rfd",

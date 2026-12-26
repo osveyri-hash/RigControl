@@ -35,6 +35,14 @@ pub fn acquire() -> Instance {
     }
 }
 
+/// Дождаться, пока прежняя копия закроется (после обновления).
+pub fn wait_free(limit: Duration) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit && TcpListener::bind(("127.0.0.1", PORT)).is_err() {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// Стучимся в уже запущенную копию. true — это действительно RigControl.
 fn ping_existing() -> bool {
     let Ok(mut s) =
