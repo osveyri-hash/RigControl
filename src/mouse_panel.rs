@@ -645,7 +645,7 @@ impl MousePanel {
                     });
                     return;
                 }
-                ui.label(egui::RichText::new("Мышь не найдена").font(kit::semibold(17.0)).color(kit::TEXT));
+                ui.label(egui::RichText::new("Мышь не найдена").font(kit::semibold(17.0)).color(kit::colors().text));
                 ui.add_space(4.0);
                 kit::cap(ui, "Настройки появятся здесь сами, как только мышь ответит.");
                 ui.add_space(8.0);
@@ -672,7 +672,7 @@ impl MousePanel {
                 ui.label(
                     egui::RichText::new(self.head.clone())
                         .font(kit::semibold(22.0))
-                        .color(kit::TEXT),
+                        .color(kit::colors().text),
                 );
                 ui.add_space(14.0);
                 if let Some((p, charging)) = self.charge {
@@ -684,9 +684,9 @@ impl MousePanel {
                         crate::battery::LOW_PERCENT,
                     );
                     let col = if p <= crate::battery::LOW_PERCENT {
-                        kit::BAD
+                        kit::colors().bad
                     } else {
-                        kit::TEXT
+                        kit::colors().text
                     };
                     ui.label(
                         egui::RichText::new(format!(
@@ -704,8 +704,8 @@ impl MousePanel {
                 let link = if self.wireless { "2.4 ГГц" } else { "USB" };
                 let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
                 let icon = if self.wireless { Icon::Wifi } else { Icon::Usb };
-                crate::icons::draw(ui.painter(), icon, r.center(), 17.0, kit::MUTED);
-                ui.label(egui::RichText::new(link).color(kit::TEXT));
+                crate::icons::draw(ui.painter(), icon, r.center(), 17.0, kit::colors().muted);
+                ui.label(egui::RichText::new(link).color(kit::colors().text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cur = self.cfg.as_ref().map(|c| c.profile.min(2));
                     let mut pick = None;
@@ -822,7 +822,7 @@ impl MousePanel {
                     ui.label(
                         egui::RichText::new(mousekeys::TITLES[b])
                             .font(kit::semibold(15.0))
-                            .color(kit::TEXT),
+                            .color(kit::colors().text),
                     );
                     kit::cap(
                         ui,
@@ -914,40 +914,40 @@ impl MousePanel {
             } else {
                 pill.left_center()
             };
-            let line = if sel { kit::TEXT } else { kit::LINE_HOVER };
+            let line = if sel { kit::colors().text } else { kit::colors().line_hover };
             painter.line_segment([edge, point], Stroke::new(1.0_f32, line));
             painter.circle_filled(
                 point,
                 4.5,
                 if sel {
-                    kit::TEXT
+                    kit::colors().text
                 } else {
                     Color32::from_gray(60)
                 },
             );
             painter.circle_stroke(point, 4.5, Stroke::new(1.5_f32, Color32::from_gray(30)));
             let fill = if sel {
-                kit::SURFACE2
+                kit::colors().surface2
             } else if resp.hovered() {
-                kit::HOVER
+                kit::colors().hover
             } else {
-                kit::CARD
+                kit::colors().card
             };
-            let stroke = if sel { kit::ACCENT } else { kit::LINE };
+            let stroke = if sel { kit::colors().accent } else { kit::colors().line };
             painter.rect(pill, 12.0, fill, Stroke::new(1.0_f32, stroke));
             painter.text(
                 pill.center_top() + egui::vec2(0.0, 13.0),
                 Align2::CENTER_CENTER,
                 label,
                 kit::semibold(13.0),
-                kit::TEXT,
+                kit::colors().text,
             );
             painter.text(
                 pill.center_top() + egui::vec2(0.0, 30.0),
                 Align2::CENTER_CENTER,
                 value,
                 FontId::proportional(11.0),
-                kit::MUTED,
+                kit::colors().muted,
             );
             if resp.clicked() {
                 picked = Some(b);
@@ -987,7 +987,7 @@ impl MousePanel {
                     egui::CollapsingHeader::new(
                         egui::RichText::new(g)
                             .font(kit::semibold(13.0))
-                            .color(kit::TEXT),
+                            .color(kit::colors().text),
                     )
                     .id_salt(("mouse-group", g))
                     .default_open(true)
@@ -1085,7 +1085,7 @@ impl MousePanel {
             picked = ok.as_ref().ok().copied();
         }
         if let (false, Err(e)) = (self.shortcut.trim().is_empty(), &ok) {
-            ui.label(egui::RichText::new(e.clone()).size(12.0).color(kit::BAD));
+            ui.label(egui::RichText::new(e.clone()).size(12.0).color(kit::colors().bad));
         }
         picked
     }
@@ -1098,7 +1098,7 @@ impl MousePanel {
             ui.label(
                 egui::RichText::new("Количество уровней")
                     .font(kit::semibold(13.0))
-                    .color(kit::TEXT),
+                    .color(kit::colors().text),
             );
             ui.add_space(8.0);
             for n in 1..=6usize {
@@ -1171,9 +1171,9 @@ impl MousePanel {
                         ui.set_width(col_w);
                         let active = self.level == i;
                         let stroke = if active {
-                            Stroke::new(1.0_f32, kit::TEXT)
+                            Stroke::new(1.0_f32, kit::colors().text)
                         } else {
-                            Stroke::new(1.0_f32, kit::LINE)
+                            Stroke::new(1.0_f32, kit::colors().line)
                         };
                         kit::card().stroke(stroke).show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -1193,7 +1193,7 @@ impl MousePanel {
                                     Align2::LEFT_CENTER,
                                     (i + 1).to_string(),
                                     kit::semibold(15.0),
-                                    kit::TEXT,
+                                    kit::colors().text,
                                 );
                                 if resp.clicked() && !active {
                                     self.level = i;
@@ -1201,7 +1201,7 @@ impl MousePanel {
                                 }
                                 if active {
                                     ui.label(
-                                        egui::RichText::new("сейчас").size(11.0).color(kit::MUTED),
+                                        egui::RichText::new("сейчас").size(11.0).color(kit::colors().muted),
                                     );
                                 }
                             });
@@ -1214,7 +1214,7 @@ impl MousePanel {
                             for &(name, is_y) in axes {
                                 ui.horizontal(|ui| {
                                     if !name.is_empty() {
-                                        ui.label(egui::RichText::new(name).color(kit::MUTED));
+                                        ui.label(egui::RichText::new(name).color(kit::colors().muted));
                                     }
                                     let v = if is_y {
                                         &mut self.dpi_y[i]
@@ -1353,7 +1353,7 @@ impl MousePanel {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(ui.available_width() - 56.0);
-                                ui.label(egui::RichText::new(title).font(kit::semibold(13.5)).color(kit::TEXT));
+                                ui.label(egui::RichText::new(title).font(kit::semibold(13.5)).color(kit::colors().text));
                                 kit::cap(ui, sub);
                             });
                             if kit::toggle(ui, v, "").changed() {
@@ -1394,8 +1394,8 @@ impl MousePanel {
                             ("Предел DPI", self.max_dpi.to_string()),
                         ];
                         for (k, v) in rows {
-                            ui.label(egui::RichText::new(k).color(kit::MUTED));
-                            ui.label(egui::RichText::new(v).color(kit::TEXT));
+                            ui.label(egui::RichText::new(k).color(kit::colors().muted));
+                            ui.label(egui::RichText::new(v).color(kit::colors().text));
                             ui.end_row();
                         }
                     });
@@ -1408,14 +1408,14 @@ impl MousePanel {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width() - 150.0);
-                            ui.label(egui::RichText::new("Заводские настройки").font(kit::semibold(15.0)).color(kit::TEXT));
+                            ui.label(egui::RichText::new("Заводские настройки").font(kit::semibold(15.0)).color(kit::colors().text));
                             kit::cap(ui, "Кнопки, DPI и производительность текущего профиля станут как с завода. Отменить нельзя.");
                         });
                         let armed = self.armed(RESET_PROFILE);
                         let text = if armed { "Точно сбросить?" } else { "Сбросить профиль" };
                         let mut b = egui::Button::new(text).min_size(egui::vec2(140.0, 34.0));
                         if armed {
-                            b = b.fill(Color32::from_rgb(0x6B, 0x1E, 0x24));
+                            b = b.fill(kit::colors().bad.gamma_multiply(0.4));
                         }
                         if ui.add(b).clicked() {
                             if self.confirm_twice(RESET_PROFILE) {
@@ -1436,8 +1436,8 @@ impl MousePanel {
                         ("Индикатор:", "мигает красным — пора заряжать, горит красным — заряжается, горит зелёным — заряжена."),
                     ] {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(k).font(kit::semibold(12.5)).color(kit::TEXT));
-                            ui.label(egui::RichText::new(v).size(12.5).color(kit::MUTED));
+                            ui.label(egui::RichText::new(k).font(kit::semibold(12.5)).color(kit::colors().text));
+                            ui.label(egui::RichText::new(v).size(12.5).color(kit::colors().muted));
                         });
                         ui.add_space(4.0);
                     }
@@ -1524,7 +1524,7 @@ fn dpi_slider(
         }
     }
     let painter = ui.painter();
-    painter.rect_filled(track, 4.0, kit::SURFACE2);
+    painter.rect_filled(track, 4.0, kit::colors().surface2);
     let f = dpi_to_frac(*v, max);
     let x = track.left() + track.width() * f;
     let fill = if active {
@@ -1575,10 +1575,10 @@ fn dpi_slider(
             align,
             label,
             FontId::proportional(10.5),
-            kit::MUTED,
+            kit::colors().muted,
         );
     }
-    painter.circle_filled(egui::pos2(x, track.center().y), 8.0, kit::TEXT);
+    painter.circle_filled(egui::pos2(x, track.center().y), 8.0, kit::colors().knob);
     painter.circle_stroke(
         egui::pos2(x, track.center().y),
         8.0,
@@ -1601,7 +1601,7 @@ fn value_slider(
         ui.label(
             egui::RichText::new(v.to_string())
                 .font(kit::semibold(14.0))
-                .color(kit::TEXT),
+                .color(kit::colors().text),
         );
     });
     r.unwrap_or_else(|| ui.label(""))
@@ -1612,7 +1612,7 @@ fn section(ui: &mut egui::Ui, title: &str, hint: Option<&str>) {
     ui.label(
         egui::RichText::new(title)
             .font(kit::semibold(13.5))
-            .color(kit::TEXT),
+            .color(kit::colors().text),
     );
     if let Some(h) = hint {
         kit::cap(ui, h);
@@ -1622,7 +1622,7 @@ fn section(ui: &mut egui::Ui, title: &str, hint: Option<&str>) {
 
 /// Кнопка-вариант.
 fn segment(ui: &mut egui::Ui, selected: bool, text: &str, enabled: bool) -> egui::Response {
-    let (fill, ink) = if selected { (kit::ACCENT, kit::INK) } else { (kit::CHIP, kit::TEXT) };
+    let (fill, ink) = if selected { (kit::colors().accent, kit::colors().ink) } else { (kit::colors().chip, kit::colors().text) };
     let b = egui::Button::new(egui::RichText::new(text).size(13.5).color(ink))
         .fill(fill)
         .rounding(10.0)
@@ -1634,12 +1634,12 @@ fn segment(ui: &mut egui::Ui, selected: bool, text: &str, enabled: bool) -> egui
 fn mode_card(ui: &mut egui::Ui, w: f32, selected: bool, title: &str, sub: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 104.0), Sense::click());
     let painter = ui.painter();
-    let fill = if selected || resp.hovered() { kit::HOVER } else { kit::CHIP };
-    let edge = if selected { Stroke::new(1.5_f32, kit::ACCENT) } else { Stroke::NONE };
+    let fill = if selected || resp.hovered() { kit::colors().hover } else { kit::colors().chip };
+    let edge = if selected { Stroke::new(1.5_f32, kit::colors().accent) } else { Stroke::NONE };
     painter.rect(rect, 10.0, fill, edge);
-    painter.text(rect.left_top() + egui::vec2(12.0, 12.0), Align2::LEFT_TOP, title, kit::semibold(13.5), kit::TEXT);
-    let galley = painter.layout(sub.to_string(), FontId::proportional(11.5), kit::MUTED, w - 20.0);
-    painter.galley(rect.left_top() + egui::vec2(12.0, 34.0), galley, kit::MUTED);
+    painter.text(rect.left_top() + egui::vec2(12.0, 12.0), Align2::LEFT_TOP, title, kit::semibold(13.5), kit::colors().text);
+    let galley = painter.layout(sub.to_string(), FontId::proportional(11.5), kit::colors().muted, w - 20.0);
+    painter.galley(rect.left_top() + egui::vec2(12.0, 34.0), galley, kit::colors().muted);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -1680,7 +1680,7 @@ fn rotate_dial(ui: &mut egui::Ui, value: &mut i8) -> bool {
             let long = step % 15 == 0;
             let inner = if long { radius - 12.0 } else { radius - 6.0 };
             let col = if long {
-                kit::TEXT
+                kit::colors().text
             } else {
                 Color32::from_gray(90)
             };
@@ -1694,30 +1694,30 @@ fn rotate_dial(ui: &mut egui::Ui, value: &mut i8) -> bool {
                     Align2::CENTER_CENTER,
                     format!("{step}°"),
                     FontId::proportional(10.5),
-                    kit::MUTED,
+                    kit::colors().muted,
                 );
             }
         }
         let a = to_angle(f32::from(*value));
-        painter.circle_filled(point(a, radius - 3.0), 6.0, kit::TEXT);
+        painter.circle_filled(point(a, radius - 3.0), 6.0, kit::colors().text);
         // Мышь в центре, повёрнутая на угол.
         let body = Rect::from_center_size(c, egui::vec2(34.0, 58.0));
         painter.rect(
             body,
             16.0,
-            kit::SURFACE2,
-            Stroke::new(1.5_f32, kit::LINE_HOVER),
+            kit::colors().surface2,
+            Stroke::new(1.5_f32, kit::colors().line_hover),
         );
         painter.line_segment(
             [c + Vec2::angled(a - std::f32::consts::FRAC_PI_2) * 26.0, c],
-            Stroke::new(1.5_f32, kit::MUTED),
+            Stroke::new(1.5_f32, kit::colors().muted),
         );
         painter.text(
             c + egui::vec2(0.0, 6.0),
             Align2::CENTER_CENTER,
             format!("{}°", *value),
             kit::semibold(15.0),
-            kit::TEXT,
+            kit::colors().text,
         );
         if ui
             .add(egui::Button::new("+").min_size(egui::vec2(36.0, 36.0)))

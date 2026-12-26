@@ -177,6 +177,7 @@ type PumpPreview = (
 
 struct App {
     s: Settings,
+    window: Window,
     tab: Tab,
     svc: Option<Service>,
     msg: String,
@@ -325,7 +326,13 @@ impl Window {
                 ) -> i32;
             }
             // SAFETY: HWND from eframe. All four DWM attributes use 32-bit values.
-            for (key, value) in [(20, 1), (34, 0x4e484a), (35, 0x070606), (36, 0xfaf8fa)] {
+            // Тёмный ли заголовок, затем рамка, заголовок и текст (цвета BGR).
+            let colors = if kit::is_light() {
+                [(20, 0), (34, 0xcdc2cb), (35, 0xefe9ee), (36, 0x221c20)]
+            } else {
+                [(20, 1), (34, 0x4e484a), (35, 0x070606), (36, 0xfaf8fa)]
+            };
+            for (key, value) in colors {
                 unsafe {
                     DwmSetWindowAttribute(self.0, key, &value, 4);
                 }
@@ -393,6 +400,7 @@ impl App {
         tray: Option<tray_icon::TrayIcon>,
         commands: std::sync::mpsc::Receiver<WindowAction>,
         background: bool,
+        window: Window,
     ) -> Self {
         logfile::cleanup_on_startup();
         let s = Settings::load();
@@ -434,6 +442,7 @@ impl App {
             paint_text: String::new(),
             argb_colors: [rgb(&s.argb_color), rgb(&s.argb_color2), rgb(&s.argb_color3)],
             s,
+            window,
             tab: if std::env::args().any(|a| a == "--keyboard") {
                 Tab::Keyboard
             } else {
@@ -624,6 +633,7 @@ impl App {
         rest.fan_percent = self.s.fan_percent.clone();
         rest.fan_curves = self.s.fan_curves.clone();
         rest.motion = self.s.motion;
+        rest.light_theme = self.s.light_theme;
         rest.wallpaper = self.s.wallpaper.clone();
         // Это настройки окна: из-за них подсветка и экран помпы не должны моргать.
         rest.close_to_tray = self.s.close_to_tray;
@@ -911,20 +921,20 @@ impl App {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 12., 58.), Sense::hover());
         let p = ui.painter();
         let badge = Rect::from_center_size(r.left_center() + vec2(23., 0.), Vec2::splat(44.));
-        p.rect_filled(badge, 13., kit::ACCENT.gamma_multiply(0.16));
-        shortcut(p, badge.center(), tab, kit::ACCENT);
+        p.rect_filled(badge, 13., kit::colors().accent.gamma_multiply(0.16));
+        shortcut(p, badge.center(), tab, kit::colors().accent);
         let x = badge.right() + 14.;
-        p.text(pos2(x, r.top() + 19.), Align2::LEFT_CENTER, tab.title(), kit::semibold(21.), kit::TEXT);
+        p.text(pos2(x, r.top() + 19.), Align2::LEFT_CENTER, tab.title(), kit::semibold(21.), kit::colors().text);
         p.text(
             pos2(x, r.top() + 43.),
             Align2::LEFT_CENTER,
             tab.about(),
             FontId::proportional(13.),
-            kit::MUTED,
+            kit::colors().muted,
         );
         if let Some(t) = self.tiles().into_iter().find(|t| t.tab == tab) {
             let (text, ok) = t.status.line();
-            let color = if ok { kit::TEXT } else { kit::MUTED };
+            let color = if ok { kit::colors().text } else { kit::colors().muted };
             let at = r.right_center() - vec2(4., 0.);
             let shown = p.text(at, Align2::RIGHT_CENTER, text, FontId::proportional(13.5), color);
             kit::status_dot(p, shown.left_center() - vec2(14., 0.), 4., ok);
@@ -1002,7 +1012,7 @@ impl App {
                 kit::cap(ui, "Для этого эффекта подключите кабель.");
             }
             if let Some(n) = &ks.note {
-                ui.add(egui::Label::new(egui::RichText::new(n).size(12.5).color(theme::BAD)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(n).size(12.5).color(kit::colors().bad)).wrap());
             }
         });
         kit::block(ui, "Цвет", |ui| {
@@ -1220,7 +1230,7 @@ impl App {
             frame,
             10.0,
             egui::Color32::BLACK,
-            egui::Stroke::new(3.0_f32, theme::LINE),
+            egui::Stroke::new(3.0_f32, kit::colors().line),
         );
         let img_rect = egui::Rect::from_center_size(frame.center(), egui::vec2(226.0, 226.0));
         if !self.scr_frames.is_empty() {
@@ -1258,7 +1268,7 @@ impl App {
                 egui::Align2::CENTER_CENTER,
                 "128 × 128",
                 egui::FontId::proportional(13.0),
-                theme::MUTED,
+                kit::colors().muted,
             );
         }
     }
@@ -1569,7 +1579,7 @@ impl App {
             });
             let state = match &self.armoury_state {
                 Some(Ok(state)) => *state,
-                Some(Err(e)) => { ui.colored_label(kit::BAD, e); return; }
+                Some(Err(e)) => { ui.colored_label(kit::colors().bad, e); return; }
                 None => { ui.spinner(); return; }
             };
             let auto = managed && self.s.auto_stop_aura;
@@ -1596,7 +1606,7 @@ impl App {
             });
             if auto {
                 if let Some(text) = self.svc_status("LightingService").filter(|s| s.starts_with("Не удалось")) {
-                    ui.colored_label(kit::BAD, text);
+                    ui.colored_label(kit::colors().bad, text);
                 }
             }
         });
@@ -1741,14 +1751,14 @@ impl App {
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
                 if resetting {
                     let a = (time * 3.0).sin() as f32 * 0.5 + 0.5;
-                    ui.painter().circle_filled(dot.center(), 5.0, kit::lerp_color(theme::MUTED, theme::TEXT, a));
+                    ui.painter().circle_filled(dot.center(), 5.0, kit::lerp_color(kit::colors().muted, kit::colors().text, a));
                 } else {
                     kit::status_dot(ui.painter(), dot.center(), 5.0, ok);
                 }
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(title).font(kit::semibold(15.0)).color(theme::TEXT));
+                    ui.label(egui::RichText::new(title).font(kit::semibold(15.0)).color(kit::colors().text));
                     if !detail.is_empty() {
-                        ui.label(egui::RichText::new(kit::ellipsize(&detail, ((ui.available_width() - 260.0) / 6.8).max(20.0) as usize)).size(12.0).color(theme::MUTED));
+                        ui.label(egui::RichText::new(kit::ellipsize(&detail, ((ui.available_width() - 260.0) / 6.8).max(20.0) as usize)).size(12.0).color(kit::colors().muted));
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1864,7 +1874,7 @@ impl App {
             return;
         };
         if tex.is_empty() {
-            ui.label(egui::RichText::new("Не удалось открыть файл.").color(theme::BAD));
+            ui.label(egui::RichText::new("Не удалось открыть файл.").color(kit::colors().bad));
             return;
         }
         let total: u64 = tex.iter().map(|t| t.1).sum();
@@ -1960,11 +1970,11 @@ impl App {
                     );
                     let sel = t.name.eq_ignore_ascii_case(&current);
                     let stroke = if sel {
-                        egui::Stroke::new(2.0_f32, theme::ACCENT)
+                        egui::Stroke::new(2.0_f32, kit::colors().accent)
                     } else {
                         egui::Stroke::new(
                             1.0_f32,
-                            kit::lerp_color(theme::LINE, egui::Color32::from_gray(0x60), hover),
+                            kit::lerp_color(kit::colors().line, egui::Color32::from_gray(0x60), hover),
                         )
                     };
                     p.rect_stroke(rect, 8.0, stroke);
@@ -2029,7 +2039,7 @@ impl App {
             Some(p) => file_name(p),
             None => "Стандартный тёмный фон".to_string(),
         };
-        ui.label(egui::RichText::new(name).color(theme::TEXT));
+        ui.label(egui::RichText::new(name).color(kit::colors().text));
         ui.add_space(6.0);
         let theme_now = self
             .s
@@ -2124,7 +2134,7 @@ impl App {
                 diag.to_string()
             };
             egui::Frame::none()
-                .fill(theme::SURFACE)
+                .fill(kit::colors().surface)
                 .rounding(6.0)
                 .inner_margin(egui::Margin::same(8.0))
                 .show(ui, |ui| {
@@ -2134,7 +2144,7 @@ impl App {
                             egui::RichText::new(text)
                                 .monospace()
                                 .size(11.0)
-                                .color(theme::MUTED),
+                                .color(kit::colors().muted),
                         )
                         .wrap(),
                     );
@@ -2261,6 +2271,12 @@ impl App {
     }
 
     fn app_look(&mut self, ui: &mut egui::Ui) {
+        let now = usize::from(self.s.light_theme);
+        if let Some(i) = kit::segments(ui, &["Тёмная тема", "Белая тема"], Some(now)) {
+            self.s.light_theme = i == 1;
+            self.save();
+        }
+        ui.add_space(10.);
         if switch_row(ui,&mut self.s.motion,"3D-анимации и жидкое стекло","Наклон карточек за мышью, объёмные сердечки, блики и движение фона. В трее всё это останавливается.") {
             self.save();
         }
@@ -2301,7 +2317,7 @@ impl App {
         if let Some(cmd) = &self.autostart_other {
             ui.label(egui::RichText::new(format!(
                 "Сейчас вместе с Windows запускается другая программа: {cmd}. Включите переключатель, чтобы вместо неё запускалась эта."
-            )).color(theme::BAD));
+            )).color(kit::colors().bad));
         }
         ui.add_space(12.0);
         if switch_row(
@@ -2350,7 +2366,7 @@ impl App {
                 ui.vertical(|ui| {
                     kit::nav_caption(ui, "Материнская плата");
                     let board = st.board.clone().unwrap_or_else(|| "Плата не определена".to_string());
-                    ui.label(egui::RichText::new(kit::ellipsize(&board, 70)).font(kit::semibold(17.0)).color(theme::TEXT));
+                    ui.label(egui::RichText::new(kit::ellipsize(&board, 70)).font(kit::semibold(17.0)).color(kit::colors().text));
                     let (line, bad) = if let Some(e) = &st.error {
                         (format!("Датчики платы недоступны: {}", kit::ellipsize(e, 80)), true)
                     } else if !st.read {
@@ -2369,14 +2385,14 @@ impl App {
                             idle.len()
                         ), false)
                     };
-                    ui.label(egui::RichText::new(line).size(12.5).color(if bad { theme::BAD } else { theme::MUTED }));
+                    ui.label(egui::RichText::new(line).size(12.5).color(if bad { kit::colors().bad } else { kit::colors().muted }));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let temp = st.cpu_temp.map(|t| format!("{t:.0} °C")).unwrap_or_else(|| "—".into());
                     // Без своей ширины столбец занимал весь остаток строки и прижимался к названию платы.
                     ui.allocate_ui(egui::vec2(84., 44.), |ui| ui.vertical(|ui| {
                         kit::cap(ui, "CPU");
-                        ui.label(egui::RichText::new(temp).font(kit::semibold(24.0)).color(theme::TEXT));
+                        ui.label(egui::RichText::new(temp).font(kit::semibold(24.0)).color(kit::colors().text));
                     }));
                 });
             });
@@ -2448,10 +2464,10 @@ impl App {
         anim.omega += (rpm * 0.0045 - anim.omega) * (1. - (-dt * 1.6).exp());
         anim.angle = (anim.angle + anim.omega * dt) % std::f32::consts::TAU;
         let angle = anim.angle;
-        let fill = if selected || hit.hovered() { kit::HOVER } else { kit::CHIP };
+        let fill = if selected || hit.hovered() { kit::colors().hover } else { kit::colors().chip };
         ui.painter().rect_filled(r, 12., fill);
         if selected {
-            ui.painter().rect_stroke(r, 12., Stroke::new(1.5_f32, kit::ACCENT));
+            ui.painter().rect_stroke(r, 12., Stroke::new(1.5_f32, kit::colors().accent));
         }
         let art = Rect::from_center_size(r.left_center() + vec2(36., 0.), Vec2::splat(52.));
         let tint = Color32::from_gray(if rpm > 50. { 255 } else { 110 });
@@ -2460,16 +2476,16 @@ impl App {
         let p = ui.painter();
         let x = r.left() + 74.;
         let room = ((r.width() - 74. - 110.) / 7.2).max(6.) as usize;
-        p.text(pos2(x, r.top() + 23.), Align2::LEFT_CENTER, kit::ellipsize(&fan.name, room), kit::semibold(14.), kit::TEXT);
-        p.text(pos2(x, r.top() + 44.), Align2::LEFT_CENTER, kit::ellipsize(mode, room), FontId::proportional(12.5), kit::MUTED);
+        p.text(pos2(x, r.top() + 23.), Align2::LEFT_CENTER, kit::ellipsize(&fan.name, room), kit::semibold(14.), kit::colors().text);
+        p.text(pos2(x, r.top() + 44.), Align2::LEFT_CENTER, kit::ellipsize(mode, room), FontId::proportional(12.5), kit::colors().muted);
         let right = r.right() - 14.;
         let (speed, load) = if rpm > 50. {
             (format!("{shown:.0} об/мин"), fan.percent.map_or(String::new(), |v| format!("{v:.0} %")))
         } else {
             ("0 об/мин".into(), String::new())
         };
-        p.text(pos2(right, r.top() + 23.), Align2::RIGHT_CENTER, speed, kit::semibold(13.5), kit::TEXT);
-        p.text(pos2(right, r.top() + 44.), Align2::RIGHT_CENTER, load, FontId::proportional(12.5), kit::MUTED);
+        p.text(pos2(right, r.top() + 23.), Align2::RIGHT_CENTER, speed, kit::semibold(13.5), kit::colors().text);
+        p.text(pos2(right, r.top() + 44.), Align2::RIGHT_CENTER, load, FontId::proportional(12.5), kit::colors().muted);
         hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
     }
 
@@ -2642,9 +2658,9 @@ fn swatches(ui: &mut egui::Ui, color: &mut [u8; 3]) -> bool {
                     ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
                 let sel = *color == c;
                 let stroke = if sel {
-                    egui::Stroke::new(2.0_f32, theme::TEXT)
+                    egui::Stroke::new(2.0_f32, kit::colors().text)
                 } else {
-                    egui::Stroke::new(2.0_f32, theme::LINE)
+                    egui::Stroke::new(2.0_f32, kit::colors().line)
                 };
                 ui.painter()
                     .rect(rect, 6.0, egui::Color32::from_rgb(c[0], c[1], c[2]), stroke);
@@ -2695,7 +2711,7 @@ fn hex_row(ui: &mut egui::Ui, id: &str, text: &mut String, color: &mut [u8; 3]) 
 }
 
 fn muted_text(t: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(t).color(theme::MUTED)
+    egui::RichText::new(t).color(kit::colors().muted)
 }
 
 /// Строка настройки как в PageSettings: заголовок, подсказка и переключатель справа.
@@ -2706,7 +2722,7 @@ fn switch_row(ui: &mut egui::Ui, value: &mut bool, title: &str, hint: &str) -> b
         ui.vertical(|ui| {
             ui.set_width(width);
             ui.label(
-                egui::RichText::new(title).size(14.).color(theme::TEXT),
+                egui::RichText::new(title).size(14.).color(kit::colors().text),
             );
             if !hint.is_empty() {
                 kit::cap(ui, hint);
@@ -2727,12 +2743,12 @@ fn switch_row(ui: &mut egui::Ui, value: &mut bool, title: &str, hint: &str) -> b
             u8::from(*value) as f32
         };
         let paint = ui.painter();
-        let col = kit::lerp_color(theme::SURFACE2, theme::ACCENT, k);
+        let col = kit::lerp_color(kit::colors().surface2, kit::colors().accent, k);
         paint.rect(
             r,
             12.,
             col,
-            egui::Stroke::new(1_f32, egui::Color32::from_white_alpha(40)),
+            egui::Stroke::new(1_f32, kit::veil(40)),
         );
         let center = r.left_center() + egui::vec2(12. + 18. * k, 0.);
         paint.circle_filled(
@@ -2740,7 +2756,7 @@ fn switch_row(ui: &mut egui::Ui, value: &mut bool, title: &str, hint: &str) -> b
             9.,
             egui::Color32::from_black_alpha(55),
         );
-        paint.circle_filled(center, 8.8, theme::TEXT);
+        paint.circle_filled(center, 8.8, kit::colors().knob);
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
     });
     changed
@@ -2826,7 +2842,7 @@ impl App {
             Align2::LEFT_CENTER,
             "RigControl",
             kit::semibold(19.),
-            kit::TEXT,
+            kit::colors().text,
         );
         const TABS: [Tab; 9] = [
             Tab::Devices,
@@ -2880,9 +2896,9 @@ impl App {
                 c - vec2(0., 2. * k),
                 t,
                 if drop.contains(c) {
-                    kit::INK
+                    kit::colors().ink
                 } else {
-                    kit::lerp_color(kit::MUTED, kit::ACCENT, k)
+                    kit::lerp_color(kit::colors().muted, kit::colors().accent, k)
                 },
             );
             if hit.clicked() && !selected {
@@ -2895,7 +2911,7 @@ impl App {
             Align2::RIGHT_CENTER,
             chrono::Local::now().format("%H:%M").to_string(),
             kit::semibold(19.),
-            kit::TEXT,
+            kit::colors().text,
         );
         go
     }
@@ -2916,13 +2932,13 @@ impl App {
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-24.0, -24.0))
             .show(ctx, |ui| {
                 kit::card()
-                    .fill(theme::SURFACE2)
+                    .fill(kit::colors().surface2)
                     .inner_margin(egui::Margin::symmetric(16.0, 12.0))
                     .show(ui, |ui| {
                         ui.set_max_width(420.0);
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(self.toast.clone()).color(theme::TEXT),
+                                egui::RichText::new(self.toast.clone()).color(kit::colors().text),
                             )
                             .wrap(),
                         );
@@ -3005,7 +3021,7 @@ fn my_pc(ui: &mut egui::Ui, h: f32, online: usize, total: usize) {
         Align2::LEFT_TOP,
         "Мой ПК",
         kit::semibold(24.),
-        kit::TEXT,
+        kit::colors().text,
     );
     // Названия приходят от датчиков, поэтому после апгрейда поменяются сами.
     let mut parts: Vec<String> = [snap.cpu_name, snap.gpu_name].into_iter().flatten().collect();
@@ -3018,7 +3034,7 @@ fn my_pc(ui: &mut egui::Ui, h: f32, online: usize, total: usize) {
         Align2::LEFT_TOP,
         kit::ellipsize(&parts.join("  ·  "), (r.width() * 0.085) as usize),
         FontId::proportional(13.),
-        kit::MUTED,
+        kit::colors().muted,
     );
     let degrees = |v: Option<f64>| v.map_or("—".into(), |v| format!("{v:.0}°"));
     let share = |v: Option<f64>, max: f64| v.map(|v| (v / max) as f32);
@@ -3097,11 +3113,11 @@ fn device_tile(
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
         // Тень на стекле расходится с картинкой, когда та поднимается.
         let shadow = place.translate(vec2(5. + 5. * a, 8. + 8. * a));
-        let dark = Color32::from_black_alpha(90);
+        let dark = Color32::from_black_alpha(if kit::is_light() { 45 } else { 90 });
         liquid::image(&p, tex.id(), shadow, uv, dark, &tilt, 2.);
         liquid::image(&p, tex.id(), place, uv, Color32::WHITE, &tilt, z);
     } else {
-        shortcut(&p, tilt.project(art.center(), z), t.tab, kit::ACCENT);
+        shortcut(&p, tilt.project(art.center(), z), t.tab, kit::colors().accent);
     }
 
     let left = r.left() + 22.;
@@ -3110,26 +3126,26 @@ fn device_tile(
         let at = tilt.project(pos2(left, r.top() + y), 16.);
         p.text(at, Align2::LEFT_CENTER, text, font, color);
     };
-    label(30., t.title.into(), kit::semibold(12.5), kit::ACCENT);
+    label(30., t.title.into(), kit::semibold(12.5), kit::colors().accent);
     // Длинное имя платы — мельче, чтобы модель читалась целиком.
     let long = t.name.chars().count() > max * 6 / 10;
     label(
         56.,
         kit::ellipsize(&t.name, max.max(8)),
         kit::semibold(if long { 13.5 } else { 19. }),
-        kit::TEXT,
+        kit::colors().text,
     );
     // Подробность длиннее половины плитки — в две строки.
     let detail = p.layout(
         t.detail.clone(),
         FontId::proportional(12.5),
-        kit::MUTED,
+        kit::colors().muted,
         art.left() - left,
     );
     p.galley(
         tilt.project(pos2(left, r.top() + 76.), 16.),
         detail,
-        kit::MUTED,
+        kit::colors().muted,
     );
     let (text, ok) = t.status.line();
     let row = tilt.project(pos2(left + 5., r.bottom() - 26.), 16.);
@@ -3139,7 +3155,7 @@ fn device_tile(
         Align2::LEFT_CENTER,
         kit::ellipsize(&text, max.saturating_sub(1)),
         FontId::proportional(13.),
-        if ok { kit::TEXT } else { kit::MUTED },
+        if ok { kit::colors().text } else { kit::colors().muted },
     );
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -3231,6 +3247,11 @@ impl eframe::App for App {
             self.fans.set_page_visible(false);
             ctx.request_repaint_after(Duration::from_secs(1));
             return;
+        }
+        if kit::is_light() != self.s.light_theme {
+            kit::set_light(self.s.light_theme);
+            theme::apply(ctx);
+            self.window.theme();
         }
         if let Some(e) = liquid::begin(ctx, self.s.motion, self.s.wallpaper.as_deref()) {
             self.msg = format!("Фон не открылся, показан стандартный. {e}");
@@ -3339,52 +3360,56 @@ impl eframe::App for App {
 
 /// Стиль стандартных элементов egui. Цвета — в [`rigcontrol_core::ui_kit`].
 mod theme {
-    use eframe::egui::{self, Color32, Rounding, Stroke};
+    use eframe::egui::{self, Rounding, Stroke};
+    use rigcontrol_core::ui_kit as kit;
 
-    pub use rigcontrol_core::ui_kit::{
-        ACCENT, BAD, CARD, HOVER, INK, LINE, MUTED, PRESSED, SURFACE, SURFACE2, TEXT, WINDOW,
-    };
-
+    /// Звать при запуске и после смены темы.
     pub fn apply(ctx: &egui::Context) {
-        let mut v = egui::Visuals::dark();
-        v.panel_fill = WINDOW;
-        v.window_fill = CARD;
-        v.extreme_bg_color = SURFACE;
-        v.faint_bg_color = Color32::from_black_alpha(70);
-        v.code_bg_color = SURFACE2;
-        v.window_stroke = Stroke::new(1.0_f32, LINE);
+        // Тему выбирают в программе, поэтому за темой Windows egui не следит.
+        let (base, mut v) = if kit::is_light() {
+            (egui::Theme::Light, egui::Visuals::light())
+        } else {
+            (egui::Theme::Dark, egui::Visuals::dark())
+        };
+        ctx.set_theme(base);
+        v.panel_fill = kit::colors().window;
+        v.window_fill = kit::colors().card;
+        v.extreme_bg_color = kit::colors().surface;
+        v.faint_bg_color = egui::Color32::from_black_alpha(if kit::is_light() { 14 } else { 70 });
+        v.code_bg_color = kit::colors().surface2;
+        v.window_stroke = Stroke::new(1.0_f32, kit::colors().line);
         v.window_rounding = Rounding::same(18.0);
         v.menu_rounding = Rounding::same(16.0);
-        v.error_fg_color = BAD;
-        v.hyperlink_color = ACCENT;
-        v.selection.bg_fill = ACCENT;
-        v.selection.stroke = Stroke::new(1.5_f32, INK);
+        v.error_fg_color = kit::colors().bad;
+        v.hyperlink_color = kit::colors().accent;
+        v.selection.bg_fill = kit::colors().accent;
+        v.selection.stroke = Stroke::new(1.5_f32, kit::colors().ink);
         v.slider_trailing_fill = true;
 
         let r = Rounding::same(10.0);
         let w = &mut v.widgets;
-        w.noninteractive.bg_fill = CARD;
-        w.noninteractive.weak_bg_fill = CARD;
-        w.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
-        w.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        w.noninteractive.bg_fill = kit::colors().card;
+        w.noninteractive.weak_bg_fill = kit::colors().card;
+        w.noninteractive.bg_stroke = Stroke::new(1.0_f32, kit::colors().line);
+        w.noninteractive.fg_stroke = Stroke::new(1.0_f32, kit::colors().text);
         w.noninteractive.rounding = r;
-        w.inactive.bg_fill = SURFACE2;
-        w.inactive.weak_bg_fill = SURFACE2;
+        w.inactive.bg_fill = kit::colors().surface2;
+        w.inactive.weak_bg_fill = kit::colors().surface2;
         w.inactive.bg_stroke = Stroke::NONE;
-        w.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        w.inactive.fg_stroke = Stroke::new(1.0_f32, kit::colors().text);
         w.inactive.rounding = r;
-        w.hovered.bg_fill = HOVER;
-        w.hovered.weak_bg_fill = HOVER;
-        w.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-        w.hovered.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+        w.hovered.bg_fill = kit::colors().hover;
+        w.hovered.weak_bg_fill = kit::colors().hover;
+        w.hovered.bg_stroke = Stroke::new(1.0_f32, kit::colors().accent);
+        w.hovered.fg_stroke = Stroke::new(1.5_f32, kit::colors().text);
         w.hovered.rounding = r;
-        w.active.bg_fill = PRESSED;
-        w.active.weak_bg_fill = PRESSED;
-        w.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-        w.active.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+        w.active.bg_fill = kit::colors().pressed;
+        w.active.weak_bg_fill = kit::colors().pressed;
+        w.active.bg_stroke = Stroke::new(1.0_f32, kit::colors().accent);
+        w.active.fg_stroke = Stroke::new(1.5_f32, kit::colors().text);
         w.active.rounding = r;
-        w.open.bg_fill = SURFACE2;
-        w.open.weak_bg_fill = SURFACE2;
+        w.open.bg_fill = kit::colors().surface2;
+        w.open.weak_bg_fill = kit::colors().surface2;
         w.open.rounding = r;
         ctx.set_visuals(v);
 
@@ -3464,6 +3489,7 @@ fn main() -> Result<(), eframe::Error> {
         options,
         Box::new(move |cc| {
             kit::install_fonts(&cc.egui_ctx);
+            kit::set_light(Settings::load().light_theme);
             theme::apply(&cc.egui_ctx);
             let (tx, rx) = std::sync::mpsc::channel();
             let window = Window::from_context(cc);
@@ -3490,7 +3516,7 @@ fn main() -> Result<(), eframe::Error> {
                     }
                 });
             }
-            let mut app = App::new(tray, rx, background);
+            let mut app = App::new(tray, rx, background, window);
             if updated {
                 app.msg = concat!("Готово, теперь это версия ", env!("CARGO_PKG_VERSION"), ".").into();
             } else if update_failed {

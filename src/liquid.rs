@@ -102,7 +102,7 @@ pub fn begin(ctx: &Context, enabled: bool, picture: Option<&str>) -> Option<Stri
     };
     ctx.data_mut(|d| d.insert_temp(Id::new("optics"), sc.clone()));
     let p = ctx.layer_painter(LayerId::background());
-    p.rect_filled(screen, 0., kit::WINDOW);
+    p.rect_filled(screen, 0., kit::colors().window);
     backdrop(&p, screen, &sc);
     if enabled {
         for h in HEARTS {
@@ -209,11 +209,13 @@ fn backdrop(p: &Painter, screen: Rect, sc: &Scene) {
                 // Темнее сверху и по краям: там меню и заголовок.
                 let edge = (f - Vec2::splat(0.5)).length();
                 let k = (0.31 - 0.27 * edge) * (0.55 + 0.45 * (f.y * 4.).min(1.));
-                let v = (k * 255.) as u8;
+                // В белой теме картинка, наоборот, проступает сквозь белую дымку.
+                let v = if kit::is_light() { (k * 0.85 * 255.) as u8 } else { (k * 255.) as u8 };
+                let alpha = if kit::is_light() { v } else { 255 };
                 m.vertices.push(Vertex {
                     pos,
                     uv: sc.uv(pos, 0.5),
-                    color: Color32::from_rgb(v, v, v),
+                    color: Color32::from_rgba_premultiplied(v, v, v, alpha),
                 });
             }
             let (a, b) = sc.waves(pos);
@@ -381,6 +383,8 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
         Surface::Selection => (0.55, 0.60, 6., 0.30),
     };
     let clear = clear + 0.05 * hover;
+    let white = kit::is_light();
+    let clear = if white { clear * 0.5 } else { clear };
     let half = size * 0.5 - Vec2::splat(r);
     let sweep = (sc.t * 0.35 + rect.center().x * 0.003 + rect.center().y * 0.006).sin();
     for &y in &ys {
@@ -396,6 +400,8 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
 
             let k = clear + 0.30 * curve * gloss;
             let v = (k * 255.) as u8;
+            // Метка выбранной вкладки в белой теме сплошная: на ней белый значок.
+            let (v, alpha) = if white && kind == Surface::Selection { (0, 1.) } else { (v, alpha) };
             body.vertices.push(Vertex {
                 pos,
                 uv: match &sc.wall {
@@ -424,6 +430,20 @@ fn lens(rect: Rect, r: f32, sc: &Scene, kind: Surface, hover: f32, tilt: &Tilt) 
             let pink = gloss
                 * (rim * (95. * back + 46. * hover) + curve * 16. * back + halo * hover * 14.);
             let sel = if kind == Surface::Selection { 1. } else { 0. };
+            if white {
+                // Белое стекло: светлая основа, а блик по кромке чуть розовый.
+                let c = kit::colors().accent;
+                let shade = gloss * (rim * (60. * back + 30. * hover) + curve * 14. * back);
+                light.colored_vertex(
+                    pos,
+                    if sel > 0. {
+                        glow(f32::from(c.r()), f32::from(c.g()), f32::from(c.b()))
+                    } else {
+                        glow(222., 222. - shade, 222. - shade * 0.5)
+                    },
+                );
+                continue;
+            }
             light.colored_vertex(
                 pos,
                 glow(
@@ -468,11 +488,11 @@ fn shapes(p: &Painter, rect: Rect, r: f32, kind: Surface, hover: f32, tilt: &Til
         r,
         tilt,
         0.,
-        Stroke::new(1_f32, Color32::from_white_alpha(11)),
+        Stroke::new(1_f32, kit::veil(if kit::is_light() { 26 } else { 11 })),
     ));
     if hover > 0. {
         let a = (hover * 120.) as u8;
-        let c = kit::ACCENT;
+        let c = kit::colors().accent;
         layers.push(outline_shape(
             rect,
             r,
@@ -655,23 +675,23 @@ pub fn gauge(p: &Painter, center: Pos2, radius: f32, value: Option<f32>, text: &
     };
     p.add(Shape::line(
         arc(0., 1.),
-        Stroke::new(5_f32, Color32::from_white_alpha(28)),
+        Stroke::new(5_f32, kit::veil(28)),
     ));
     if let Some(v) = value {
         let v = v.clamp(0.02, 1.);
-        let color = if v > 0.88 { kit::BAD } else { kit::ACCENT };
+        let color = if v > 0.88 { kit::colors().bad } else { kit::colors().accent };
         let pts = arc(0., v);
         let end = pts[pts.len() - 1];
         p.add(Shape::line(pts, Stroke::new(5_f32, color)));
-        p.circle_filled(end, 4.2, Color32::WHITE);
+        p.circle_filled(end, 4.2, kit::colors().knob);
     }
-    p.text(center - vec2(0., 2.), Align2::CENTER_CENTER, text, kit::semibold(18.), kit::TEXT);
+    p.text(center - vec2(0., 2.), Align2::CENTER_CENTER, text, kit::semibold(18.), kit::colors().text);
     p.text(
         center + vec2(0., radius * 0.80),
         Align2::CENTER_CENTER,
         name,
         kit::semibold(11.),
-        kit::MUTED,
+        kit::colors().muted,
     );
 }
 

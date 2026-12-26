@@ -4,6 +4,8 @@
 
 #[cfg(feature = "gui")]
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+#[cfg(feature = "gui")]
+use crate::ui_kit as kit;
 
 pub const MIN_T: f64 = 20.0;
 pub const MAX_T: f64 = 100.0;
@@ -42,14 +44,6 @@ pub const PRESETS: [&[(f64, f64)]; 4] = [
     &[(40.0, 50.0), (60.0, 70.0), (75.0, 90.0), (80.0, 100.0)],
 ];
 
-#[cfg(feature = "gui")]
-const LINE: Color32 = Color32::from_rgb(0x3A, 0x39, 0x3D);
-#[cfg(feature = "gui")]
-const MUTED: Color32 = Color32::from_rgb(0x9A, 0x9A, 0x9A);
-#[cfg(feature = "gui")]
-const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF2);
-#[cfg(feature = "gui")]
-const PINK: Color32 = Color32::from_rgb(0xFF, 0x9E, 0xC4);
 
 /// FanCurveEditor.Evaluate: скорость по кривой при температуре temp.
 pub fn evaluate(points: &[(f64, f64)], temp: f64) -> f64 {
@@ -194,7 +188,7 @@ pub fn editor(
     }
 
     // Сетка: каждые 10 °C и 20 %.
-    let grid = Stroke::new(1.0_f32, LINE);
+    let grid = Stroke::new(1.0_f32, kit::colors().line);
     let font = FontId::proportional(11.0);
     let mut t = MIN_T;
     while t <= MAX_T + 0.1 {
@@ -206,7 +200,7 @@ pub fn editor(
                 Align2::CENTER_TOP,
                 format!("{}°", t as i32),
                 font.clone(),
-                MUTED,
+                kit::colors().muted,
             );
         }
         t += 10.0;
@@ -220,7 +214,7 @@ pub fn editor(
             Align2::RIGHT_CENTER,
             format!("{}%", p as i32),
             font.clone(),
-            MUTED,
+            kit::colors().muted,
         );
         p += 20.0;
     }
@@ -237,7 +231,7 @@ pub fn editor(
         let mut line = vec![to_screen(MIN_T, first.1)];
         line.extend(points.iter().map(|&(t, p)| to_screen(t, p)));
         line.push(to_screen(MAX_T, last.1));
-        painter.add(Shape::line(line, Stroke::new(2.0_f32, TEXT)));
+        painter.add(Shape::line(line, Stroke::new(2.0_f32, kit::colors().text)));
     }
     if let Some(temp) = temp {
         // Как OnRender в C#: с 90 °C защита от перегрева даёт 100 %, ниже пола не опускается;
@@ -245,7 +239,7 @@ pub fn editor(
         let t = temp.clamp(MIN_T, MAX_T);
         painter.extend(Shape::dashed_line(
             &[to_screen(t, MIN_P), to_screen(t, MAX_P)],
-            Stroke::new(1.0_f32, PINK),
+            Stroke::new(1.0_f32, kit::colors().accent),
             3.0,
             3.0,
         ));
@@ -254,13 +248,13 @@ pub fn editor(
         } else {
             evaluate(points.as_slice(), temp)
         });
-        painter.circle_filled(to_screen(t, p), 4.0, PINK);
+        painter.circle_filled(to_screen(t, p), 4.0, kit::colors().accent);
         painter.text(
             to_screen(t, MAX_P) + Vec2::new(4.0, 0.0),
             Align2::LEFT_TOP,
             format!("{temp:.0} °C → {p:.0} %"),
             font.clone(),
-            PINK,
+            kit::colors().accent,
         );
     }
     for (i, &(t, p)) in points.iter().enumerate() {
@@ -268,8 +262,8 @@ pub fn editor(
         painter.circle(
             to_screen(t, p),
             r,
-            Color32::BLACK,
-            Stroke::new(2.0_f32, TEXT),
+            kit::colors().window,
+            Stroke::new(2.0_f32, kit::colors().text),
         );
     }
     if let Some(&(t, p)) = hover.and_then(|i| points.get(i)) {
@@ -278,7 +272,7 @@ pub fn editor(
             Align2::LEFT_BOTTOM,
             format!("{t:.0} °C → {p:.0} %"),
             font,
-            TEXT,
+            kit::colors().text,
         );
     }
     released

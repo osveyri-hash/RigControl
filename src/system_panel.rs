@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 
 use crate::lhm::{DramTimings, SpecRow, SystemSpecs, ZenReport};
 use crate::telemetry::{Snapshot, Telemetry};
@@ -23,9 +23,6 @@ use crate::ui_kit as kit;
 pub const LOAD_THRESHOLD: f64 = 90.0;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-const TEXT: Color32 = kit::TEXT;
-const MUTED: Color32 = kit::MUTED;
-const BAD: Color32 = kit::BAD;
 
 // Форматы как в MainWindow.System.cs (Pct, Deg, Volt, MilliVolt, Ghz, Mhz, Watt, Rpm, Duration).
 pub fn pct(v: f64) -> String {
@@ -706,15 +703,15 @@ impl SystemPanel {
                 LOAD_HINT
             });
             ui.add_space(10.0);
-            ui.label(RichText::new(cpu_summary(&cpu, zen.as_ref())).color(TEXT));
+            ui.label(RichText::new(cpu_summary(&cpu, zen.as_ref())).color(kit::colors().text));
             ui.add_space(4.0);
             let volt_peak = peaks.get(CPU_METRICS.len() + GPU_VOLT_ROW).copied().flatten();
-            ui.label(RichText::new(gpu_summary(&gpu, volt_peak, specs.as_ref())).color(TEXT));
+            ui.label(RichText::new(gpu_summary(&gpu, volt_peak, specs.as_ref())).color(kit::colors().text));
             match &last {
                 Some(s) => {
                     if let Some(note) = &s.sensors_note {
                         ui.add_space(6.0);
-                        ui.label(RichText::new(format!("Датчики процессора не читаются: {note}.")).size(12.5).color(BAD));
+                        ui.label(RichText::new(format!("Датчики процессора не читаются: {note}.")).size(12.5).color(kit::colors().bad));
                     }
                     let vcore = match s.cpu_vcore_source.as_deref() {
                         Some("SVI") => "Vcore — телеметрия регулятора напряжения (SVI).",
@@ -793,9 +790,9 @@ impl SystemPanel {
                 .and_then(|s| s.gpu.as_ref())
                 .map(|g| g.tips.clone())
                 .unwrap_or_else(|| TIPS_GPU.to_string());
-            ui.label(RichText::new(cpu_tips).color(TEXT));
+            ui.label(RichText::new(cpu_tips).color(kit::colors().text));
             ui.add_space(8.0);
-            ui.label(RichText::new(gpu_tips).color(TEXT));
+            ui.label(RichText::new(gpu_tips).color(kit::colors().text));
         });
         msg
     }
@@ -808,7 +805,7 @@ impl Drop for SystemPanel {
 }
 
 fn title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).font(kit::semibold(15.0)).color(TEXT));
+    ui.label(RichText::new(text).font(kit::semibold(15.0)).color(kit::colors().text));
     ui.add_space(8.0);
 }
 
@@ -852,7 +849,7 @@ fn spec_rows(ui: &mut egui::Ui, rows: &[SpecRow]) {
                     egui::Label::new(
                         RichText::new(&r.value)
                             .font(kit::semibold(15.0))
-                            .color(TEXT),
+                            .color(kit::colors().text),
                     )
                     .wrap(),
                 );
@@ -895,7 +892,7 @@ fn co_card(ui: &mut egui::Ui, zen: Option<&ZenReport>, loading_now: bool) {
             } else {
                 format!("{}…{}", signed(min), signed(max))
             };
-            ui.label(RichText::new(value).font(kit::semibold(30.0)).color(TEXT));
+            ui.label(RichText::new(value).font(kit::semibold(30.0)).color(kit::colors().text));
             ui.add_space(4.0);
             let avg = co.iter().sum::<i32>() as f64 / co.len() as f64;
             kit::cap(
@@ -917,14 +914,14 @@ fn co_card(ui: &mut egui::Ui, zen: Option<&ZenReport>, loading_now: bool) {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                     for (i, v) in co.iter().enumerate() {
                         egui::Frame::none()
-                            .fill(kit::SURFACE2)
+                            .fill(kit::colors().surface2)
                             .rounding(6.0)
                             .inner_margin(egui::Margin::symmetric(8.0, 3.0))
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(format!("Ядро {i}: {}", signed(*v)))
                                         .size(12.5)
-                                        .color(TEXT),
+                                        .color(kit::colors().text),
                                 );
                             });
                     }
@@ -932,7 +929,7 @@ fn co_card(ui: &mut egui::Ui, zen: Option<&ZenReport>, loading_now: bool) {
             }
         }
         None => {
-            ui.label(RichText::new("—").font(kit::semibold(30.0)).color(TEXT));
+            ui.label(RichText::new("—").font(kit::semibold(30.0)).color(kit::colors().text));
             kit::cap(ui, z.co_note.clone().unwrap_or_default());
         }
     }
@@ -949,7 +946,7 @@ fn timings_card(ui: &mut egui::Ui, zen: Option<&ZenReport>, loading_now: bool) {
         return;
     };
     let Some(t) = &z.timings else {
-        ui.label(RichText::new("—").font(kit::semibold(19.0)).color(TEXT));
+        ui.label(RichText::new("—").font(kit::semibold(19.0)).color(kit::colors().text));
         kit::cap(ui, z.timings_note.clone().unwrap_or_default());
         return;
     };
@@ -959,7 +956,7 @@ fn timings_card(ui: &mut egui::Ui, zen: Option<&ZenReport>, loading_now: bool) {
             t.data_rate, t.cl, t.rcd_rd, t.rp, t.ras
         ))
         .font(kit::semibold(19.0))
-        .color(TEXT),
+        .color(kit::colors().text),
     );
     ui.add_space(4.0);
     let on = |b: bool| if b { "вкл" } else { "выкл" };
@@ -977,8 +974,8 @@ fn timings_card(ui: &mut egui::Ui, zen: Option<&ZenReport>, loading_now: bool) {
         .show(ui, |ui| {
             for (n, (label, value)) in cells.iter().enumerate() {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(*label).size(12.0).color(MUTED));
-                    ui.label(RichText::new(value).font(kit::semibold(14.0)).color(TEXT));
+                    ui.label(RichText::new(*label).size(12.0).color(kit::colors().muted));
+                    ui.label(RichText::new(value).font(kit::semibold(14.0)).color(kit::colors().text));
                 });
                 if n % cols == cols - 1 {
                     ui.end_row();
@@ -1038,8 +1035,8 @@ fn metric_table(
         .min_col_width(w * 0.18)
         .show(ui, |ui| {
             ui.label("");
-            ui.label(RichText::new("Сейчас").size(12.0).color(MUTED));
-            ui.label(RichText::new("Пик за запись").size(12.0).color(MUTED));
+            ui.label(RichText::new("Сейчас").size(12.0).color(kit::colors().muted));
+            ui.label(RichText::new("Пик за запись").size(12.0).color(kit::colors().muted));
             ui.label(
                 RichText::new(
                     if specs.is_some_and(|s| s.cpu.is_some() || s.gpu.is_some()) {
@@ -1049,7 +1046,7 @@ fn metric_table(
                     },
                 )
                 .size(12.0)
-                .color(MUTED),
+                .color(kit::colors().muted),
             );
             ui.end_row();
             for (i, m) in metrics.iter().enumerate() {
@@ -1069,10 +1066,10 @@ fn metric_table(
                     String::new()
                 };
                 let spec = specs.and_then(|s| (m.spec)(s)).unwrap_or_default();
-                ui.label(RichText::new(m.label).color(MUTED));
-                ui.label(RichText::new(now).font(kit::semibold(14.0)).color(TEXT));
-                ui.label(RichText::new(top).color(TEXT));
-                ui.label(RichText::new(spec).size(12.5).color(MUTED));
+                ui.label(RichText::new(m.label).color(kit::colors().muted));
+                ui.label(RichText::new(now).font(kit::semibold(14.0)).color(kit::colors().text));
+                ui.label(RichText::new(top).color(kit::colors().text));
+                ui.label(RichText::new(spec).size(12.5).color(kit::colors().muted));
                 ui.end_row();
             }
         });

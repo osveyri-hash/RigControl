@@ -290,13 +290,13 @@ impl MicPanel {
                         });
                     }
                     Some(Err(e)) => {
-                        ui.colored_label(kit::BAD, e);
+                        ui.colored_label(kit::colors().bad, e);
                     }
                     None => {}
                 }
                 for text in [&s.warning, &self.save_error] {
                     if !text.is_empty() {
-                        ui.colored_label(kit::BAD, text);
+                        ui.colored_label(kit::colors().bad, text);
                     }
                 }
             });
@@ -462,15 +462,15 @@ fn level_bar(ui: &mut Ui, level: Level, mute: bool) {
     let p = ui.painter();
     let bar = Rect::from_min_size(r.min, vec2(r.width(), 14.));
     let x = |db: f32| bar.left() + bar.width() * ((db - FLOOR_DB) / -FLOOR_DB).clamp(0., 1.);
-    p.rect_filled(bar, 7., kit::CHIP);
+    p.rect_filled(bar, 7., kit::colors().chip);
     let good = Rect::from_min_max(pos2(x(-12.), bar.top()), pos2(x(-6.), bar.bottom()));
-    p.rect_filled(good, 0., kit::ACCENT.gamma_multiply(0.30));
+    p.rect_filled(good, 0., kit::colors().accent.gamma_multiply(0.30));
     if !mute {
-        let color = if level.clipping { kit::BAD } else { kit::ACCENT };
+        let color = if level.clipping { kit::colors().bad } else { kit::colors().accent };
         let now = Rect::from_min_max(bar.min, pos2(x(level.current_db).max(bar.left() + 14.), bar.bottom()));
         p.rect_filled(now, 7., color);
         let peak = x(level.peak_db);
-        p.line_segment([pos2(peak, bar.top()), pos2(peak, bar.bottom())], Stroke::new(2_f32, kit::TEXT));
+        p.line_segment([pos2(peak, bar.top()), pos2(peak, bar.bottom())], Stroke::new(2_f32, kit::colors().text));
     }
     let text = if mute {
         "Микрофон выключен".to_string()
@@ -480,8 +480,8 @@ fn level_bar(ui: &mut Ui, level: Level, mute: bool) {
         format!("{:.0} дБ, пик {:.0} дБ", level.current_db, level.peak_db)
     };
     let font = FontId::proportional(12.5);
-    p.text(pos2(bar.left(), r.bottom()), Align2::LEFT_BOTTOM, text, font.clone(), kit::MUTED);
-    p.text(pos2(x(-9.), r.bottom()), Align2::CENTER_BOTTOM, "хорошо", font, kit::ACCENT);
+    p.text(pos2(bar.left(), r.bottom()), Align2::LEFT_BOTTOM, text, font.clone(), kit::colors().muted);
+    p.text(pos2(x(-9.), r.bottom()), Align2::CENTER_BOTTOM, "хорошо", font, kit::colors().accent);
 }
 
 /// Цвета кольца кружками. true — выбрали другой.
@@ -514,7 +514,7 @@ fn ring_colors(ui: &mut Ui, now: &mut RgbColor) -> bool {
                 p.circle_filled(r.center(), 11., paint);
             }
             if *now == color {
-                p.circle_stroke(r.center(), 14., Stroke::new(2_f32, kit::TEXT));
+                p.circle_stroke(r.center(), 14., Stroke::new(2_f32, kit::colors().text));
             }
             if hit.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(name).clicked() && *now != color {
                 *now = color;

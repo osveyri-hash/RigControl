@@ -8,29 +8,99 @@ use eframe::egui::{
     self, epaint::Mesh, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect,
     RichText, Rounding, Shape, Stroke, Vec2,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 
-// Чёрно-белая палитра с одним цветом — розовым.
-pub const WINDOW: Color32 = Color32::from_rgb(6, 6, 7);
-pub const SURFACE: Color32 = Color32::from_rgb(14, 14, 16);
-pub const CARD: Color32 = Color32::from_rgb(21, 21, 24);
-pub const SURFACE2: Color32 = Color32::from_rgb(37, 34, 41);
-pub const HOVER: Color32 = Color32::from_rgb(56, 50, 60);
-pub const PRESSED: Color32 = Color32::from_rgb(92, 66, 78);
-/// Кнопки и варианты внутри карточек.
-pub const CHIP: Color32 = Color32::from_rgb(37, 34, 41);
-/// Мелкие заголовки над карточками.
-pub const CAPTION: Color32 = Color32::from_rgb(150, 144, 154);
-pub const LINE: Color32 = Color32::from_rgb(66, 62, 70);
-pub const LINE_HOVER: Color32 = Color32::from_rgb(214, 150, 176);
-pub const TEXT: Color32 = Color32::from_rgb(250, 248, 250);
-pub const MUTED: Color32 = Color32::from_rgb(178, 172, 182);
-pub const ACCENT: Color32 = Color32::from_rgb(255, 158, 196);
-/// «На связи», заряд, уровень звука.
-pub const GOOD: Color32 = ACCENT;
-/// Ошибки и предупреждения: заметно краснее акцента.
-pub const BAD: Color32 = Color32::from_rgb(255, 92, 110);
-/// Текст на розовом и белом.
-pub const INK: Color32 = Color32::from_rgb(18, 16, 18);
+/// Цвета окна. Тем две: тёмная и белая, у обеих один акцент, розовый.
+pub struct Palette {
+    pub window: Color32,
+    pub surface: Color32,
+    pub card: Color32,
+    pub surface2: Color32,
+    pub hover: Color32,
+    pub pressed: Color32,
+    /// Кнопки и варианты внутри карточек.
+    pub chip: Color32,
+    /// Мелкие заголовки над карточками.
+    pub caption: Color32,
+    pub line: Color32,
+    pub line_hover: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    /// Розовый: выбранное, «на связи», заряд, уровень звука.
+    pub accent: Color32,
+    /// Ошибки и предупреждения: заметно краснее акцента.
+    pub bad: Color32,
+    /// Текст на розовом.
+    pub ink: Color32,
+    /// Кружок переключателя.
+    pub knob: Color32,
+}
+
+const DARK: Palette = Palette {
+    window: Color32::from_rgb(6, 6, 7),
+    surface: Color32::from_rgb(14, 14, 16),
+    card: Color32::from_rgb(21, 21, 24),
+    surface2: Color32::from_rgb(37, 34, 41),
+    hover: Color32::from_rgb(56, 50, 60),
+    pressed: Color32::from_rgb(92, 66, 78),
+    chip: Color32::from_rgb(37, 34, 41),
+    caption: Color32::from_rgb(150, 144, 154),
+    line: Color32::from_rgb(66, 62, 70),
+    line_hover: Color32::from_rgb(214, 150, 176),
+    text: Color32::from_rgb(250, 248, 250),
+    muted: Color32::from_rgb(178, 172, 182),
+    accent: Color32::from_rgb(255, 158, 196),
+    bad: Color32::from_rgb(255, 92, 110),
+    ink: Color32::from_rgb(18, 16, 18),
+    knob: Color32::from_rgb(250, 248, 250),
+};
+
+/// Розовый здесь темнее: светлый на белом не читается.
+const LIGHT: Palette = Palette {
+    window: Color32::from_rgb(238, 233, 239),
+    surface: Color32::from_rgb(242, 237, 243),
+    card: Color32::from_rgb(253, 251, 253),
+    surface2: Color32::from_rgb(226, 219, 227),
+    hover: Color32::from_rgb(246, 214, 227),
+    pressed: Color32::from_rgb(240, 186, 208),
+    chip: Color32::from_rgb(235, 229, 236),
+    caption: Color32::from_rgb(104, 96, 108),
+    line: Color32::from_rgb(203, 194, 205),
+    line_hover: Color32::from_rgb(204, 104, 146),
+    text: Color32::from_rgb(32, 28, 34),
+    muted: Color32::from_rgb(92, 84, 96),
+    accent: Color32::from_rgb(206, 54, 114),
+    bad: Color32::from_rgb(184, 24, 24),
+    ink: Color32::from_rgb(255, 255, 255),
+    knob: Color32::from_rgb(255, 255, 255),
+};
+
+static WHITE_THEME: AtomicBool = AtomicBool::new(false);
+
+/// Белая тема включена.
+pub fn is_light() -> bool {
+    WHITE_THEME.load(Ordering::Relaxed)
+}
+pub fn set_light(on: bool) {
+    WHITE_THEME.store(on, Ordering::Relaxed);
+}
+/// Цвета выбранной темы.
+pub fn colors() -> &'static Palette {
+    if is_light() {
+        &LIGHT
+    } else {
+        &DARK
+    }
+}
+
+/// Полупрозрачная линия поверх карточки: на тёмном белая, на белом чёрная.
+pub fn veil(alpha: u8) -> Color32 {
+    if is_light() {
+        Color32::from_black_alpha(alpha)
+    } else {
+        Color32::from_white_alpha(alpha)
+    }
+}
 
 fn font_file(names: &[&str]) -> Option<Vec<u8>> {
     let dir = std::env::var_os("WINDIR")
@@ -82,22 +152,22 @@ pub fn semibold(size: f32) -> FontId {
 
 /// Заголовок страницы (H1): 26, полужирный.
 pub fn h1(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).font(semibold(26.0)).color(TEXT));
+    ui.label(RichText::new(text).font(semibold(26.0)).color(colors().text));
 }
 
 /// Заголовок раздела (H2): 17, полужирный.
 pub fn h2(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).font(semibold(17.0)).color(TEXT));
+    ui.label(RichText::new(text).font(semibold(17.0)).color(colors().text));
 }
 
 /// Подпись (Cap): 12.5, приглушённая, с переносом.
 pub fn cap(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
-    ui.add(egui::Label::new(RichText::new(text.into()).size(12.5).color(MUTED)).wrap())
+    ui.add(egui::Label::new(RichText::new(text.into()).size(12.5).color(colors().muted)).wrap())
 }
 
 /// Подпись разделов меню (NavCaption): 10.5, заглавными, приглушённая.
 pub fn nav_caption(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).font(semibold(11.0)).color(ACCENT));
+    ui.label(RichText::new(text).font(semibold(11.0)).color(colors().accent));
 }
 
 /// Раздел карточки: заголовок и одна строка о том, что здесь настраивается.
@@ -115,8 +185,8 @@ pub fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 pub fn primary_button(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).font(semibold(14.0)).color(INK))
-        .fill(ACCENT)
+    egui::Button::new(RichText::new(text).font(semibold(14.0)).color(colors().ink))
+        .fill(colors().accent)
         .stroke(Stroke::NONE)
         .rounding(10.0)
         .min_size(Vec2::new(0.0, 34.0))
@@ -128,15 +198,15 @@ pub fn steps(ui: &mut egui::Ui, steps: &[&str]) {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
             let p = ui.painter();
-            p.circle_filled(r.center(), 12.0, ACCENT.gamma_multiply(0.20));
+            p.circle_filled(r.center(), 12.0, colors().accent.gamma_multiply(0.20));
             p.text(
                 r.center(),
                 egui::Align2::CENTER_CENTER,
                 i + 1,
                 semibold(12.5),
-                ACCENT,
+                colors().accent,
             );
-            ui.add(egui::Label::new(RichText::new(*text).color(TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(*text).color(colors().text)).wrap());
         });
     }
     ui.add_space(8.0);
@@ -149,7 +219,7 @@ pub fn toggle(ui: &mut egui::Ui, value: &mut bool, text: impl Into<String>) -> e
     let wrap = (ui.available_width() - 38.0 - gap).max(60.0);
     let galley = ui
         .painter()
-        .layout(text.clone(), FontId::proportional(14.0), TEXT, wrap);
+        .layout(text.clone(), FontId::proportional(14.0), colors().text, wrap);
     let size = Vec2::new(38.0 + gap + galley.size().x, galley.size().y.max(28.0));
     let (r, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
     if response.clicked() {
@@ -174,14 +244,14 @@ pub fn toggle(ui: &mut egui::Ui, value: &mut bool, text: impl Into<String>) -> e
     p.rect(
         track,
         11.0,
-        lerp_color(SURFACE2, ACCENT, k),
-        Stroke::new(1.0_f32, if response.hovered() { ACCENT } else { LINE }),
+        lerp_color(colors().surface2, colors().accent, k),
+        Stroke::new(1.0_f32, if response.hovered() { colors().accent } else { colors().line }),
     );
-    p.circle_filled(track.left_center() + Vec2::new(11.0 + 16.0 * k, 0.0), 8.0, TEXT);
+    p.circle_filled(track.left_center() + Vec2::new(11.0 + 16.0 * k, 0.0), 8.0, colors().knob);
     p.galley(
         Pos2::new(track.right() + gap, r.center().y - galley.size().y / 2.0),
         galley,
-        TEXT,
+        colors().text,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -198,7 +268,7 @@ pub fn caption(ui: &mut egui::Ui, text: &str) {
     let mut job = egui::text::LayoutJob::default();
     let format = egui::TextFormat {
         font_id: semibold(10.5),
-        color: CAPTION,
+        color: colors().caption,
         extra_letter_spacing: 1.3,
         ..Default::default()
     };
@@ -256,7 +326,7 @@ pub fn segments<S: AsRef<str>>(ui: &mut egui::Ui, names: &[S], current: Option<u
     let font = FontId::proportional(13.5);
     let widest = names
         .iter()
-        .map(|n| ui.painter().layout_no_wrap(n.as_ref().into(), font.clone(), TEXT).size().x)
+        .map(|n| ui.painter().layout_no_wrap(n.as_ref().into(), font.clone(), colors().text).size().x)
         .fold(0.0, f32::max);
     let n = names.len().max(1);
     let mut columns = (((free + GAP) / (widest + 20.0 + GAP)) as usize).clamp(1, n);
@@ -284,9 +354,9 @@ pub fn segments<S: AsRef<str>>(ui: &mut egui::Ui, names: &[S], current: Option<u
             egui::WidgetInfo::selected(egui::WidgetType::RadioButton, enabled, on, name.as_ref())
         });
         let (fill, ink) = match (on, hit.hovered()) {
-            (true, _) => (ACCENT, INK),
-            (false, true) => (HOVER, TEXT),
-            _ => (CHIP, TEXT),
+            (true, _) => (colors().accent, colors().ink),
+            (false, true) => (colors().hover, colors().text),
+            _ => (colors().chip, colors().text),
         };
         let p = ui.painter();
         p.rect_filled(r, 10.0, fill);
@@ -310,11 +380,11 @@ pub fn slider<N: egui::emath::Numeric>(
         let free = ui.available_width();
         let name = (free * 0.32).clamp(70.0, 150.0);
         let (r, _) = ui.allocate_exact_size(Vec2::new(name, 30.0), egui::Sense::hover());
-        ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), TEXT);
+        ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), colors().text);
         ui.spacing_mut().slider_width = (free - name - 70.0 - 2.0 * ui.spacing().item_spacing.x).max(60.0);
         let out = ui.add(egui::Slider::new(value, range).show_value(false));
         let (r, _) = ui.allocate_exact_size(Vec2::new(64.0, 30.0), egui::Sense::hover());
-        ui.painter().text(r.right_center(), egui::Align2::RIGHT_CENTER, shown(*value), FontId::proportional(13.0), MUTED);
+        ui.painter().text(r.right_center(), egui::Align2::RIGHT_CENTER, shown(*value), FontId::proportional(13.0), colors().muted);
         out
     })
     .inner
@@ -333,17 +403,17 @@ fn button(ui: &mut egui::Ui, icon: Icon, text: &str, enabled: bool, main: bool) 
     let enabled = enabled && ui.is_enabled();
     // Место берём прямо в строке, без вложенного Ui: иначе кнопка не переносится на новый ряд.
     let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.45) };
-    let ink = fade(if main { INK } else { TEXT });
+    let ink = fade(if main { colors().ink } else { colors().text });
     let galley = ui.painter().layout_no_wrap(text.into(), font, ink);
     let w = if text.is_empty() { 36.0 } else { 44.0 + galley.size().x };
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (r, hit) = ui.allocate_exact_size(Vec2::new(w, 34.0), sense);
     hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
     let fill = fade(match (main, enabled && hit.hovered()) {
-        (true, false) => ACCENT,
-        (true, true) => lerp_color(ACCENT, Color32::WHITE, 0.25),
-        (false, true) => HOVER,
-        (false, false) => CHIP,
+        (true, false) => colors().accent,
+        (true, true) => lerp_color(colors().accent, Color32::WHITE, 0.25),
+        (false, true) => colors().hover,
+        (false, false) => colors().chip,
     });
     let p = ui.painter();
     p.rect_filled(r, 10.0, fill);
@@ -360,43 +430,43 @@ fn button(ui: &mut egui::Ui, icon: Icon, text: &str, enabled: bool, main: bool) 
 /// Точка состояния: розовая со свечением — на связи, пустое серое кольцо — нет.
 pub fn status_dot(painter: &egui::Painter, center: egui::Pos2, radius: f32, ok: bool) {
     if !ok {
-        painter.circle_stroke(center, radius, Stroke::new(1.5_f32, MUTED));
+        painter.circle_stroke(center, radius, Stroke::new(1.5_f32, colors().muted));
         return;
     }
-    painter.circle_filled(center, radius + 5., GOOD.gamma_multiply(0.10));
-    painter.circle_filled(center, radius + 3., GOOD.gamma_multiply(0.18));
-    painter.circle_filled(center, radius, GOOD);
+    painter.circle_filled(center, radius + 5., colors().accent.gamma_multiply(0.10));
+    painter.circle_filled(center, radius + 3., colors().accent.gamma_multiply(0.18));
+    painter.circle_filled(center, radius, colors().accent);
 }
 
 /// Вертикальная батарея плитки (12×20): рамка и заливка снизу по заряду.
 pub fn battery_vertical(painter: &egui::Painter, rect: Rect, percent: u8, low: u8) {
-    painter.rect_stroke(rect, Rounding::same(2.5), Stroke::new(1.5_f32, TEXT));
+    painter.rect_stroke(rect, Rounding::same(2.5), Stroke::new(1.5_f32, colors().text));
     let inner = rect.shrink(3.0);
     let h = (inner.height() * f32::from(percent.min(100)) / 100.0).max(1.5);
     let fill = Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - h), inner.max);
     painter.rect_filled(
         fill,
         Rounding::same(1.0),
-        if percent <= low { BAD } else { TEXT },
+        if percent <= low { colors().bad } else { colors().text },
     );
 }
 
 /// Горизонтальная батарея боковой панели (24×12 и «носик» 2×5), левый верхний угол — min.
 pub fn battery_horizontal(painter: &egui::Painter, min: egui::Pos2, percent: u8, low: u8) {
     let body = Rect::from_min_size(min, Vec2::new(24.0, 12.0));
-    painter.rect_stroke(body, Rounding::same(3.0), Stroke::new(1.5_f32, MUTED));
+    painter.rect_stroke(body, Rounding::same(3.0), Stroke::new(1.5_f32, colors().muted));
     let nose = Rect::from_min_size(
         egui::pos2(body.right() + 0.5, body.center().y - 2.5),
         Vec2::new(2.0, 5.0),
     );
-    painter.rect_filled(nose, Rounding::same(1.0), MUTED);
+    painter.rect_filled(nose, Rounding::same(1.0), colors().muted);
     let inner = body.shrink(3.0);
     let w = (inner.width() * f32::from(percent.min(100)) / 100.0).max(1.5);
     let fill = Rect::from_min_size(inner.min, Vec2::new(w, inner.height()));
     painter.rect_filled(
         fill,
         Rounding::same(1.5),
-        if percent <= low { BAD } else { GOOD },
+        if percent <= low { colors().bad } else { colors().accent },
     );
 }
 
@@ -502,6 +572,36 @@ mod tests {
         assert_eq!(plural(7, "канал", "канала", "каналов"), "каналов");
         assert_eq!(plural(11, "канал", "канала", "каналов"), "каналов");
         assert_eq!(plural(22, "канал", "канала", "каналов"), "канала");
+    }
+
+    #[test]
+    fn text_is_readable_in_both_themes() {
+        let light = |c: Color32| {
+            let l = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * l(c.r()) + 0.7152 * l(c.g()) + 0.0722 * l(c.b())
+        };
+        let contrast = |a: Color32, b: Color32| {
+            let (a, b) = (light(a), light(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for p in [&DARK, &LIGHT] {
+            for (ink, paper) in [
+                (p.text, p.card),
+                (p.text, p.chip),
+                (p.text, p.hover),
+                (p.muted, p.card),
+                (p.muted, p.chip),
+                (p.caption, p.window),
+                (p.accent, p.card),
+                (p.bad, p.card),
+                (p.ink, p.accent),
+            ] {
+                assert!(contrast(ink, paper) >= 4.5, "{ink:?} на {paper:?}");
+            }
+        }
     }
 
     #[test]

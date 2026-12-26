@@ -129,6 +129,7 @@ pub fn wheel_button(
         .add(
             egui::Button::new("")
                 .fill(fill)
+                .stroke(Stroke::new(1.0_f32, crate::ui_kit::veil(60)))
                 .min_size(Vec2::new(40.0, 22.0)),
         )
         .on_hover_text(crate::color::hex((color[0], color[1], color[2])));

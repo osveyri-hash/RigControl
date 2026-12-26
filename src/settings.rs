@@ -69,6 +69,8 @@ pub struct Settings {
     pub armoury_stopped: bool,
     pub auto_stop_aura: bool,
     pub motion: bool,
+    /// Белая тема окна.
+    pub light_theme: bool,
     /// Своя картинка фона окна; None — стандартная.
     pub wallpaper: Option<String>,
     pub effect_rates: Option<BTreeMap<String, f64>>,
@@ -138,6 +140,7 @@ impl Default for Settings {
             armoury_stopped: false,
             auto_stop_aura: true,
             motion: true,
+            light_theme: false,
             wallpaper: None,
             effect_rates: None,
             fan_modes: None,
@@ -291,6 +294,14 @@ mod tests {
         let restored = Settings::from_json(&s.to_json()).unwrap();
         assert!(!restored.auto_stop_aura);
         assert!(restored.armoury_stopped);
+    }
+
+    #[test]
+    fn light_theme_is_off_until_chosen_and_survives_saving() {
+        let mut s = Settings::from_json(r#"{"Motion":false}"#).unwrap();
+        assert!(!s.light_theme, "после обновления окно остаётся тёмным");
+        s.light_theme = true;
+        assert!(Settings::from_json(&s.to_json()).unwrap().light_theme);
     }
 
     #[test]
