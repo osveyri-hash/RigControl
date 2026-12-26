@@ -1,0 +1,40 @@
+name: release
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo test --locked --features gui
+      - run: cargo build --release --locked --features gui
+      - run: dotnet publish sensors/RigControl.Sensors.csproj -c Release -o target/release/sensors
+      - shell: python
+        run: |
+          import zipfile, pathlib
+          rel = pathlib.Path("target/release")
+          readme = pathlib.Path("README.md").read_text(encoding="utf-8").splitlines()
+          readme = [l for l in readme if "Скачать RigControl" not in l and "пока сборка 0.42.0" not in l]
+          cmd = '@echo off\r\nchcp 65001 >nul\r\n"%~dp0rigcontrol.exe" mic\r\npause\r\n'
+          with zipfile.ZipFile("RigControl-win-x64.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for e in ("rigcontrol-gui", "rigcontrol-service", "rigcontrol"):
+                  z.write(rel / f"{e}.exe", f"RigControl/{e}.exe")
+              for f in (rel / "sensors").rglob("*"):
+                  if f.is_file():
+                      z.write(f, "RigControl/" + f.relative_to(rel).as_posix())
+              for n in ("LICENSE", "NOTICE", "fonts/OFL.txt"):
+                  z.write(n, "RigControl/" + n.split("/")[-1])
+              z.writestr("RigControl/Начало работы.txt", "\ufeff" + "\r\n".join(readme))
+              z.writestr("RigControl/Проверить USB.cmd", cmd)
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload v0.43.0 RigControl-win-x64.zip --clobber
+          gh release edit v0.43.0 --target "$GITHUB_SHA" --draft=false --latest
